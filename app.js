@@ -391,6 +391,12 @@ function syncPokedexWithOwned() {
   owned.forEach(mon => registerPokemonInPokedex(mon.name));
 }
 
+function getRequiredExpForLevel(level) {
+  const lv = Math.max(1, level || 1);
+  const d = lv - 1;
+  return 80 + (d * 55) + (d * d * 8);
+}
+
 // Geo & Map State
 let currentPosition = null;
 let targetPokemonCoords = null;
@@ -873,7 +879,13 @@ function loadDashboard() {
   }
   saveCurrentData();
 
-  syncPokedexWithOwned();
+    syncPokedexWithOwned();
+  [...(currentSaveData.pokemonTeam || []), ...(currentSaveData.pokemonBox || [])].forEach(mon => {
+    mon.maxExp = getRequiredExpForLevel(mon.level || 1);
+    if ((mon.exp || 0) >= mon.maxExp) {
+      mon.exp = mon.maxExp - 1;
+    }
+  });
   document.getElementById('scan-active-mon').innerText = currentSaveData.pokemonTeam[0]?.name || '--';
   document.getElementById('menu-item-pokeballs').innerText = currentSaveData.pokeballs;
   
