@@ -991,20 +991,51 @@ function renderPokemonTeam() {
     <div id="box-cards-container" style="display:flex; flex-direction:column; gap:8px;"></div>
   `;
 
+  const buildStatBarsHtml = (p) => {
+    const level = p.level || 1;
+    const hp = p.hp || 0;
+    const maxHp = Math.max(1, p.maxHp || 1);
+    const exp = p.exp || 0;
+    const maxExp = p.maxExp || (50 + (level * level * 25));
+    const missingExp = Math.max(0, maxExp - exp);
+
+    const hpPct = Math.max(0, Math.min(100, (hp / maxHp) * 100));
+    const expPct = Math.max(0, Math.min(100, (exp / Math.max(1, maxExp)) * 100));
+
+    return `
+      <div style="margin-top:4px; width:145px;">
+        <div style="display:flex; justify-content:space-between; font-size:11px; color:#4cd137; margin-bottom:2px;">
+          <span>KP: ${hp}/${maxHp}</span>
+        </div>
+        <div style="width:100%; height:7px; background:rgba(255,255,255,0.14); border-radius:999px; overflow:hidden;">
+          <div style="width:${hpPct}%; height:100%; background:#4cd137; border-radius:999px;"></div>
+        </div>
+
+        <div style="display:flex; justify-content:space-between; font-size:10px; color:#d8b4fe; margin-top:4px; margin-bottom:1px;">
+          <span>EXP: ${exp}/${maxExp}</span>
+          <span style="color:#c084fc;">noch ${missingExp}</span>
+        </div>
+        <div style="width:100%; height:4px; background:rgba(255,255,255,0.10); border-radius:999px; overflow:hidden;">
+          <div style="width:${expPct}%; height:100%; background:linear-gradient(90deg, #9333ea, #c084fc); border-radius:999px;"></div>
+        </div>
+      </div>
+    `;
+  };
+
   const teamContainer = document.getElementById('team-cards-container');
   currentSaveData.pokemonTeam.forEach((p, idx) => {
     const row = document.createElement('div');
     row.className = "pokemon-row";
-    row.style.cssText = "display:flex; align-items:center; justify-content:space-between; background:rgba(255,255,255,0.08); padding:8px 12px; border-radius:8px;";
+    row.style.cssText = "display:flex; align-items:center; justify-content:space-between; background:rgba(255,255,255,0.08); padding:8px 12px; border-radius:8px; gap:8px;";
     row.innerHTML = `
       <div style="display:flex; align-items:center; gap:10px;">
-        <img src="${p.cardUrl}" alt="${p.name}" style="width:40px;">
+        <img src="${p.cardUrl}" alt="${p.name}" style="width:40px; flex-shrink:0;">
         <div style="text-align:left;">
           <strong>${p.name}</strong> <span style="font-size:11px; color:#aaa;">Lv. ${p.level}</span>
-          <div style="font-size:11px; color:#4cd137;">KP: ${p.hp}/${p.maxHp}</div>
+          ${buildStatBarsHtml(p)}
         </div>
       </div>
-      <div style="display:flex; gap:6px; align-items:center;">
+      <div style="display:flex; gap:6px; align-items:center; flex-shrink:0;">
         ${idx === 0 ? '<span class="tag-active" style="background:#ffcb05; color:#000; padding:4px 8px; border-radius:4px; font-size:10px; font-weight:bold;">Aktiv</span>' : `<button class="btn-primary" style="font-size:10px; padding:4px 8px;" onclick="setActivePokemon(${idx})">Aktiv setzen</button>`}
         ${currentSaveData.pokemonTeam.length > 1 && idx !== 0 ? `<button class="btn-primary" style="font-size:10px; padding:4px 8px; background:#e74c3c;" onclick="moveToBox(${idx})">In Box</button>` : ''}
       </div>
@@ -1019,16 +1050,16 @@ function renderPokemonTeam() {
     currentSaveData.pokemonBox.forEach((p, idx) => {
       const row = document.createElement('div');
       row.className = "pokemon-row";
-      row.style.cssText = "display:flex; align-items:center; justify-content:space-between; background:rgba(255,255,255,0.04); padding:8px 12px; border-radius:8px;";
+      row.style.cssText = "display:flex; align-items:center; justify-content:space-between; background:rgba(255,255,255,0.04); padding:8px 12px; border-radius:8px; gap:8px;";
       row.innerHTML = `
         <div style="display:flex; align-items:center; gap:10px;">
-          <img src="${p.cardUrl}" alt="${p.name}" style="width:40px;">
+          <img src="${p.cardUrl}" alt="${p.name}" style="width:40px; flex-shrink:0;">
           <div style="text-align:left;">
             <strong>${p.name}</strong> <span style="font-size:11px; color:#aaa;">Lv. ${p.level}</span>
-            <div style="font-size:11px; color:#4cd137;">KP: ${p.hp}/${p.maxHp}</div>
+            ${buildStatBarsHtml(p)}
           </div>
         </div>
-        <button class="btn-primary" style="font-size:10px; padding:4px 8px;" onclick="moveToTeam(${idx})">Ins Team</button>
+        <button class="btn-primary" style="font-size:10px; padding:4px 8px; flex-shrink:0;" onclick="moveToTeam(${idx})">Ins Team</button>
       `;
       boxContainer.appendChild(row);
     });
