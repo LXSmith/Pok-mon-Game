@@ -939,7 +939,7 @@ function useRareCandyOn(teamIndex) {
   if (!mon) return;
 
   currentSaveData.rareCandies--;
-  if (!mon.maxExp) mon.maxExp = 50 + (mon.level * mon.level * 25);
+    mon.maxExp = getRequiredExpForLevel(mon.level || 1);
   const expNeeded = Math.max(1, mon.maxExp - (mon.exp || 0));
 
   const leveledUp = addPokemonExp(mon, expNeeded);
