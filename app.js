@@ -1947,7 +1947,7 @@ function updateBattleUI() {
       badge.classList.remove('hidden');
       badge.style.display = 'flex';
     }
-    } else {
+  } else {
     const prefix = isTrainingMode ? "PARTNER " : "WILDES ";
     document.getElementById('enemy-title').innerText = `${prefix}${currentEnemy.name.toUpperCase()} (LV. ${currentEnemy.level || 1})`;
     if (trainerHud) {
@@ -1968,7 +1968,6 @@ function updateBattleUI() {
     }
   }
 
-
   document.getElementById('enemy-card-img').src = currentEnemy.cardUrl;
   document.getElementById('enemy-hp-text').innerText = `${currentEnemy.hp} / ${currentEnemy.maxHp} KP`;
   document.getElementById('enemy-hp-bar').style.width = Math.max(0, (currentEnemy.hp / currentEnemy.maxHp) * 100) + "%";
@@ -1976,6 +1975,42 @@ function updateBattleUI() {
   document.getElementById('player-title').innerText = `${playerBattlePokemon.name.toUpperCase()} (LV. ${playerBattlePokemon.level || 1})`;
   document.getElementById('player-hp-text').innerText = `${playerBattlePokemon.hp}/${playerBattlePokemon.maxHp}`;
   document.getElementById('player-hp-bar').style.width = Math.max(0, (playerBattlePokemon.hp / playerBattlePokemon.maxHp) * 100) + "%";
+
+  // Kleine EXP-Leiste direkt unter dem Spieler-KP-Bereich einblenden/aktualisieren
+  const playerHpBar = document.getElementById('player-hp-bar');
+  const playerHpContainer = playerHpBar ? playerHpBar.parentElement : null;
+  if (playerHpContainer && playerHpContainer.parentElement) {
+    let expWrap = document.getElementById('battle-player-exp-hud');
+    if (!expWrap) {
+      expWrap = document.createElement('div');
+      expWrap.id = 'battle-player-exp-hud';
+      expWrap.style.cssText = "margin-top:4px; width:100%;";
+      expWrap.innerHTML = `
+        <div style="display:flex; justify-content:space-between; font-size:9px; color:#d8b4fe; margin-bottom:1px; line-height:1.1;">
+          <span id="battle-player-exp-label">EXP</span>
+          <span id="battle-player-exp-missing" style="color:#c084fc;"></span>
+        </div>
+        <div style="width:100%; height:4px; background:rgba(255,255,255,0.12); border-radius:999px; overflow:hidden;">
+          <div id="battle-player-exp-bar" style="width:0%; height:100%; background:linear-gradient(90deg, #9333ea, #c084fc); border-radius:999px; transition:width 0.25s ease;"></div>
+        </div>
+      `;
+      playerHpContainer.insertAdjacentElement('afterend', expWrap);
+    }
+
+    const level = playerBattlePokemon.level || 1;
+    const exp = playerBattlePokemon.exp || 0;
+    const maxExp = playerBattlePokemon.maxExp || (50 + (level * level * 25));
+    const missingExp = Math.max(0, maxExp - exp);
+    const expPct = Math.max(0, Math.min(100, (exp / Math.max(1, maxExp)) * 100));
+
+    const expLabel = document.getElementById('battle-player-exp-label');
+    const expMissing = document.getElementById('battle-player-exp-missing');
+    const expBar = document.getElementById('battle-player-exp-bar');
+
+    if (expLabel) expLabel.innerText = `EXP ${exp}/${maxExp}`;
+    if (expMissing) expMissing.innerText = `noch ${missingExp}`;
+    if (expBar) expBar.style.width = expPct + "%";
+  }
 
   const ballsBadge = document.getElementById('battle-balls-badge') || document.getElementById('battle-balls-count');
   if (ballsBadge) ballsBadge.innerText = currentSaveData.pokeballs;
