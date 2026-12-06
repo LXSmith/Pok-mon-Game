@@ -1661,8 +1661,7 @@ function prepareSpawnPokemon(pokemonData, playerMaxStage, forcedLevel = null) {
   spawn.hp = spawn.maxHp;
   spawn.attack = Math.round(spawn.maxHp * 0.20);
   spawn.specialAttack = Math.round(level1Hp * 0.30) + levelUps;
-  spawn.maxExp = 50 + (targetLevel * targetLevel * 25);
-
+  spawn.maxExp = getRequiredExpForLevel(targetLevel);
   return spawn;
 }
 
@@ -2959,7 +2958,7 @@ const CatchEngine = {
                 cardUrl: currentEnemy.cardUrl,
                 weakness: currentEnemy.weakness,
                 exp: 0,
-                maxExp: 50 + (caughtLevel * caughtLevel * 25),
+                maxExp: getRequiredExpForLevel(caughtLevel),
                 attack: currentEnemy.attack || Math.round(currentEnemy.maxHp * 0.20),
                 specialAttack: currentEnemy.specialAttack || Math.round(currentEnemy.maxHp * 0.30)
               };
@@ -3218,7 +3217,7 @@ function closeTrainerDefeatOverlay() {
 */
 function addPokemonExp(pokemon, amount) {
   if (!pokemon.exp) pokemon.exp = 0;
-  if (!pokemon.maxExp) pokemon.maxExp = 50 + (pokemon.level * pokemon.level * 25);
+  if (!pokemon.maxExp) pokemon.maxExp = getRequiredExpForLevel(pokemon.level);
 
   const oldLevel = pokemon.level;
   const oldMaxHp = pokemon.maxHp || pokemon.hp;
@@ -3232,7 +3231,7 @@ function addPokemonExp(pokemon, amount) {
     pokemon.exp -= pokemon.maxExp;
     pokemon.level++;
     
-    pokemon.maxExp = 50 + (pokemon.level * pokemon.level * 25);
+    pokemon.maxExp = getRequiredExpForLevel(pokemon.level);
 
     const hpGain = pokemon.isSingleStage ? 4 : 3;
     pokemon.maxHp += hpGain;
