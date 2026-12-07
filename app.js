@@ -171,8 +171,8 @@ const EVOLUTION_CHAINS = {
    ELEMENT-SCHWÄCHEN & GESTEIN-SONDERREGEL
    - Reguläre Schwäche: 1,4x Schaden
    - Gestein (2 Schwächen: wasser, pflanze):
-     * Normaler Angriff: 0,5x (bei Wasser/Pflanze 0,5 * 1,4 = 0,7x)
-     * Spezialangriff: volle 1,4x bei Wasser/Pflanze, sonst 1,0x
+     * Normaler Angriff: 0,5x neutral | 0,7x bei Wasser/Pflanze
+     * Spezialangriff:   1,5x neutral | 2,0x bei Wasser/Pflanze
    ========================================================= */
 const ELEMENT_WEAKNESSES = {
   pflanze: ["feuer"],
@@ -207,8 +207,12 @@ function calculateElementalDamage(attacker, defender, baseDamage, isSpecial = fa
 
   let multiplier = 1.0;
 
-  if (defType === "gestein" && !isSpecial) {
-    multiplier = isWeaknessHit ? 0.7 : 0.5;
+  if (defType === "gestein") {
+    if (isSpecial) {
+      multiplier = isWeaknessHit ? 2.0 : 1.5;
+    } else {
+      multiplier = isWeaknessHit ? 0.7 : 0.5;
+    }
   } else if (isWeaknessHit) {
     multiplier = 1.4;
   }
