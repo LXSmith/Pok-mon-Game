@@ -3604,10 +3604,51 @@ function attemptCatch() {
 }
 /* =========================================================
    POKÉMON REAL-LIFE RPG - APP.JS (TEIL 4 VON 4)
-   4. PROGRESSION (EXP/LEVEL-UP), EVOLUTION (+10/+20 BONI) & BACKUP
+   4. PROGRESSION (EXP-AUFTEILUNG/QUEUE), EVOLUTION & BACKUP
    ========================================================= */
 
 let pendingTrainerRewardData = null;
+let pendingLevelUpQueue = [];
+let pendingEvoQueue = [];
+
+/* EXP gleichmäßig auf alle Team-Pokémon verteilen, die mindestens 1× angegriffen haben */
+function distributeBattleExp(totalExp) {
+  const team = currentSaveData.pokemonTeam || [];
+  let participants = [];
+
+  if (typeof battleParticipants !== 'undefined' && battleParticipants.size > 0) {
+    participants = team.filter(p => battleParticipants.has(p));
+  }
+  if (participants.length === 0 && playerBattlePokemon) {
+    participants = [playerBattlePokemon];
+  }
+
+  const share = Math.max(1, Math.round(totalExp / Math.max(1, participants.length)));
+
+  pendingLevelUpQueue = [];
+  pendingEvoQueue = [];
+
+  participants.forEach(mon => {
+    pendingLevelUpData = null;
+    const didLevel = addPokemonExp(mon, share);
+    if (didLevel && pendingLevelUpData) {
+      pendingLevelUpQueue.push(pendingLevelUpData);
+    }
+    if (
+      EVOLUTION_CHAINS[mon.name] &&
+      mon.maxHp >= EVOLUTION_CHAINS[mon.name].requiredMaxHp &&
+      !pendingEvoQueue.includes(mon)
+    ) {
+      pendingEvoQueue.push(mon);
+    }
+  });
+
+  return {
+    share: share,
+    count: participants.length,
+    totalExp: totalExp
+  };
+}
 
 function winBattle() {
   clearTimeout(dodgeTimer);
@@ -3627,6 +3668,7 @@ function winBattle() {
 
       setTimeout(() => {
         currentEnemy = nextMon;
+        if (typeof resetEnemySpecialState === 'function') resetEnemySpecialState();
         isPlayerTurn = false;
         isEnemyAttacking = true;
         updateBattleUI();
@@ -3657,14 +3699,26 @@ function winBattle() {
 
     if (isTrainingMode) {
       const earnedExp = Math.round(currentEnemy.maxHp * 0.5);
-      const leveledUp = addPokemonExp(playerBattlePokemon, earnedExp);
-      if (trainingPartnerMon) addPokemonExp(trainingPartnerMon, earnedExp);
+      pendingLevelUpQueue = [];
+      pendingEvoQueue = [];
+
+      pendingLevelUpData = null;
+      if (addPokemonExp(playerBattlePokemon, earnedExp) && pendingLevelUpData) {
+        pendingLevelUpQueue.push(pendingLevelUpData);
+      }
+      if (trainingPartnerMon) {
+        pendingLevelUpData = null;
+        if (addPokemonExp(trainingPartnerMon, earnedExp) && pendingLevelUpData) {
+          pendingLevelUpQueue.push(pendingLevelUpData);
+        }
+      }
+
       (currentSaveData.pokemonTeam || []).forEach(p => { p.hp = p.maxHp; });
       saveCurrentData();
 
       document.getElementById('victory-exp-text').innerText = `+${earnedExp} EXP (Training)`;
       document.getElementById('victory-item-text').innerText = `Beide Pokémon sind gewachsen!`;
-      window._pendingLevelUpInfo = leveledUp ? pendingLevelUpData : null;
+      window._pendingLevelUpInfo = null;
       window._launchEvolutionAfterVictory = false;
       document.getElementById('victory-screen').classList.remove('hidden');
 
@@ -3690,8 +3744,7 @@ function winBattle() {
         rewardText = "🍬 +1 Sonderbonbon erhalten!";
       }
 
-      const activeMon = playerBattlePokemon;
-      const leveledUp = addPokemonExp(activeMon, earnedExp);
+      const dist = distributeBattleExp(earnedExp);
 
       // Gesamtes 3er-Team nach dem Trainer-Duell wieder auf 100% KP heilen
       (currentSaveData.pokemonTeam || []).forEach(p => { p.hp = p.maxHp; });
@@ -3700,17 +3753,11 @@ function winBattle() {
       currentTrainer = null;
       saveCurrentData();
 
-      let triggeredEvo = false;
-      if (EVOLUTION_CHAINS[activeMon.name] && activeMon.maxHp >= EVOLUTION_CHAINS[activeMon.name].requiredMaxHp) {
-        triggeredEvo = true;
-        pendingEvoPokemon = activeMon;
-      }
-
       pendingTrainerRewardData = {
         earnedExp: earnedExp,
-        rewardText: rewardText,
-        leveledUp: leveledUp,
-        triggeredEvo: triggeredEvo
+        shareExp: dist.share,
+        participantCount: dist.count,
+        rewardText: rewardText
       };
 
       ensureTrainerUIElements();
@@ -3753,25 +3800,17 @@ function winBattle() {
       addTrainerExp(earnedExp);
       currentSaveData.pokeballs += 2;
 
-      const activeMon = playerBattlePokemon;
-      const leveledUp = addPokemonExp(activeMon, earnedExp);
+      const dist = distributeBattleExp(earnedExp);
       (currentSaveData.pokemonTeam || []).forEach(p => { p.hp = p.maxHp; });
       saveCurrentData();
 
-      let triggeredEvo = false;
-      if (EVOLUTION_CHAINS[activeMon.name]) {
-        const evoData = EVOLUTION_CHAINS[activeMon.name];
-        if (activeMon.maxHp >= evoData.requiredMaxHp) {
-          triggeredEvo = true;
-          pendingEvoPokemon = activeMon;
-        }
-      }
-
-      document.getElementById('victory-exp-text').innerText = `+${earnedExp} EXP`;
+      document.getElementById('victory-exp-text').innerText = (dist.count > 1)
+        ? `+${dist.share} EXP pro Pokémon (${dist.count}× geteilt)`
+        : `+${earnedExp} EXP`;
       document.getElementById('victory-item-text').innerText = `+2 Pokébälle`;
 
-      window._pendingLevelUpInfo = leveledUp ? pendingLevelUpData : null;
-      window._launchEvolutionAfterVictory = triggeredEvo;
+      window._pendingLevelUpInfo = null;
+      window._launchEvolutionAfterVictory = false;
       document.getElementById('victory-screen').classList.remove('hidden');
     }
   }, 1000);
@@ -3785,11 +3824,13 @@ function closeTrainerDefeatOverlay() {
   const data = pendingTrainerRewardData;
   pendingTrainerRewardData = null;
 
-  document.getElementById('victory-exp-text').innerText = `+${data.earnedExp} EXP (+50% Trainer-Bonus!)`;
+  document.getElementById('victory-exp-text').innerText = (data.participantCount > 1)
+    ? `+${data.shareExp} EXP pro Pokémon (${data.participantCount}× geteilt, +50% Trainer-Bonus!)`
+    : `+${data.earnedExp} EXP (+50% Trainer-Bonus!)`;
   document.getElementById('victory-item-text').innerText = data.rewardText;
 
-  window._pendingLevelUpInfo = data.leveledUp ? pendingLevelUpData : null;
-  window._launchEvolutionAfterVictory = data.triggeredEvo;
+  window._pendingLevelUpInfo = null;
+  window._launchEvolutionAfterVictory = false;
   document.getElementById('victory-screen').classList.remove('hidden');
 }
 
@@ -3842,19 +3883,23 @@ function addPokemonExp(pokemon, amount) {
   return didLevelUp;
 }
 
-function closeVictoryOverlay() {
-  document.getElementById('victory-screen').classList.add('hidden');
-
-  if (window._pendingLevelUpInfo) {
-    const info = window._pendingLevelUpInfo;
+function showNextPostBattleStep() {
+  // 1. Nächstes Level-Up aus Queue (oder Sonderbonbon-Fallback aus Teil 2)
+  let nextLevelInfo = null;
+  if (pendingLevelUpQueue.length > 0) {
+    nextLevelInfo = pendingLevelUpQueue.shift();
+  } else if (window._pendingLevelUpInfo) {
+    nextLevelInfo = window._pendingLevelUpInfo;
     window._pendingLevelUpInfo = null;
+  }
 
-    document.getElementById('levelup-title').innerText = `${info.pokemon.name} erreicht Level ${info.newLevel}!`;
+  if (nextLevelInfo) {
+    document.getElementById('levelup-title').innerText = `${nextLevelInfo.pokemon.name} erreicht Level ${nextLevelInfo.newLevel}!`;
     const statsContainer = document.getElementById('levelup-stats-container');
     statsContainer.innerHTML = `
-      <div class="stat-change-row"><span class="stat-label">❤️ KP:</span><div class="stat-values"><span class="stat-old">${info.oldHp}</span><span class="stat-arrow">➔</span><span class="stat-new">${info.newHp}</span></div></div>
-      <div class="stat-change-row"><span class="stat-label">⚔️ Angriff:</span><div class="stat-values"><span class="stat-old">${info.oldAtk}</span><span class="stat-arrow">➔</span><span class="stat-new">${info.newAtk}</span></div></div>
-      <div class="stat-change-row"><span class="stat-label">🔥 Spezialangriff:</span><div class="stat-values"><span class="stat-old">${info.oldSpc}</span><span class="stat-arrow">➔</span><span class="stat-new">${info.newSpc}</span></div></div>
+      <div class="stat-change-row"><span class="stat-label">❤️ KP:</span><div class="stat-values"><span class="stat-old">${nextLevelInfo.oldHp}</span><span class="stat-arrow">➔</span><span class="stat-new">${nextLevelInfo.newHp}</span></div></div>
+      <div class="stat-change-row"><span class="stat-label">⚔️ Angriff:</span><div class="stat-values"><span class="stat-old">${nextLevelInfo.oldAtk}</span><span class="stat-arrow">➔</span><span class="stat-new">${nextLevelInfo.newAtk}</span></div></div>
+      <div class="stat-change-row"><span class="stat-label">🔥 Spezialangriff:</span><div class="stat-values"><span class="stat-old">${nextLevelInfo.oldSpc}</span><span class="stat-arrow">➔</span><span class="stat-new">${nextLevelInfo.newSpc}</span></div></div>
     `;
 
     document.getElementById('levelup-screen').classList.remove('hidden');
@@ -3862,28 +3907,39 @@ function closeVictoryOverlay() {
     return;
   }
 
+  // 2. Nächste Evolution aus Queue (oder Sonderbonbon-Fallback aus Teil 2)
+  if (pendingEvoQueue.length > 0) {
+    const nextEvoMon = pendingEvoQueue.shift();
+    pendingEvoPokemon = nextEvoMon;
+    triggerBackgroundEvolution(nextEvoMon);
+    return;
+  }
+
   if (window._launchEvolutionAfterVictory && pendingEvoPokemon) {
     window._launchEvolutionAfterVictory = false;
     triggerBackgroundEvolution(pendingEvoPokemon);
-  } else {
-    showScreen('screen-radar-hud');
+    return;
   }
+
+  // 3. Alles abgearbeitet -> Dashboard aktualisieren & zurück zum Radar
+  loadDashboard();
+  showScreen('screen-radar-hud');
+}
+
+function closeVictoryOverlay() {
+  document.getElementById('victory-screen').classList.add('hidden');
+  showNextPostBattleStep();
 }
 
 function closeLevelUpOverlay() {
   document.getElementById('levelup-screen').classList.add('hidden');
-
-  if (window._launchEvolutionAfterVictory && pendingEvoPokemon) {
-    window._launchEvolutionAfterVictory = false;
-    triggerBackgroundEvolution(pendingEvoPokemon);
-  } else {
-    showScreen('screen-radar-hud');
-  }
+  showNextPostBattleStep();
 }
 
 /* EVOLUTION DURCHFÜHREN & BONI VERGEBEN
    - 3-Stufen-Ketten: +10 Spezialangriff
    - 2-Stufen-Ketten: +20 Spezialangriff & +10 KP
+   - Bugfix: Übernimmt neuen Typ & Schwäche aus POKEMON_DATABASE (z. B. Evoli -> Aquana)
 */
 function triggerBackgroundEvolution(pokemon) {
   const evoData = EVOLUTION_CHAINS[pokemon.name];
@@ -3912,6 +3968,13 @@ function triggerBackgroundEvolution(pokemon) {
     evoImg.src = evoData.cardUrl;
     pokemon.name = evoData.next;
     pokemon.cardUrl = evoData.cardUrl;
+
+    const evolvedDbEntry = POKEMON_DATABASE.find(p => p.name === evoData.next);
+    if (evolvedDbEntry) {
+      pokemon.type = evolvedDbEntry.type;
+      pokemon.weakness = evolvedDbEntry.weakness;
+    }
+
     registerPokemonInPokedex(pokemon.name);
 
     if (evoData.isTwoStage) {
@@ -3957,7 +4020,17 @@ function rollEvolution() {
     if (stars) stars.remove();
     const evoImg = document.getElementById('evo-card-img');
     if (evoImg) evoImg.classList.remove('evo-flash-bright');
-    showScreen('screen-radar-hud');
+
+    pendingEvoPokemon = null;
+
+    if (pendingEvoQueue.length > 0) {
+      const nextEvoMon = pendingEvoQueue.shift();
+      pendingEvoPokemon = nextEvoMon;
+      triggerBackgroundEvolution(nextEvoMon);
+    } else {
+      loadDashboard();
+      showScreen('screen-radar-hud');
+    }
   }
 }
 
