@@ -1372,11 +1372,41 @@ function getDailyLevel1To5Pool() {
 
   return [...fixedPokemon, ...dailyChosen];
 }
-Hier ist der nächste Teil
+
 /* =========================================================
    POKÉMON REAL-LIFE RPG - APP.JS (TEIL 3 VON 4)
    3. SPAWN-LOGIK, RADAR, HÄNDLER, COACH, KAMPFSYSTEM & FANG-ENGINE
    ========================================================= */
+
+// Kampf-Tracker für EXP-Aufteilung & Gegner-Spezialangriff
+let battleParticipants = new Set();
+let enemyEnergy = 0;
+let enemySpecialThreshold = 4;
+let pendingEnemyAttackIsSpecial = false;
+
+function resetEnemySpecialState() {
+  enemyEnergy = 0;
+  enemySpecialThreshold = Math.floor(Math.random() * 4) + 3; // 3 bis 6 Runden/Energiepunkte
+  pendingEnemyAttackIsSpecial = false;
+}
+
+/* MATCHUP-PFEILE (GRÜN HOCH = VORTEIL | ROT RUNTER = SCHWÄCHE) */
+function getMatchupArrowHtml(myMon, enemyMon) {
+  if (!myMon || !enemyMon || typeof ELEMENT_WEAKNESSES === 'undefined') return "";
+  const myType = (myMon.type || "normal").toLowerCase();
+  const enemyType = (enemyMon.type || "normal").toLowerCase();
+
+  const enemyWeakToMe = (ELEMENT_WEAKNESSES[enemyType] || []).includes(myType);
+  const meWeakToEnemy = (ELEMENT_WEAKNESSES[myType] || []).includes(enemyType);
+
+  if (enemyWeakToMe) {
+    return `<span title="Sehr effektiv gegen ${enemyMon.name}" style="display:inline-flex; align-items:center; vertical-align:middle; margin-left:5px;"><svg width="14" height="14" viewBox="0 0 24 24" fill="#22c55e" aria-label="Vorteil"><path d="M12 3l8 9h-5v9H9v-9H4l8-9z"/></svg></span>`;
+  }
+  if (meWeakToEnemy) {
+    return `<span title="Schwach gegen ${enemyMon.name}" style="display:inline-flex; align-items:center; vertical-align:middle; margin-left:5px;"><svg width="14" height="14" viewBox="0 0 24 24" fill="#ef4444" aria-label="Nachteil"><path d="M12 21l-8-9h5V3h6v9h5l-8 9z"/></svg></span>`;
+  }
+  return "";
+}
 
 /* DYNAMISCHE SPAWN-WAHRSCHEINLICHKEIT NACH TEAM-ZUSAMMENSETZUNG
    - Jedes Pokémon der Stufe 1 im Team erhöht die Stufe-1-Chance um 20%
@@ -1811,7 +1841,7 @@ function ensureEncounterModals() {
         <div style="text-align:center; margin-bottom:10px;">
           <div style="font-size:36px; line-height:1;">🏋️</div>
           <h2 style="color:#38bdf8; margin:6px 0 2px 0; font-size:19px;">Werte-Coach</h2>
-          <div style="font-size:12px; color:#cbd5e1;">Trainiere deine Team-Pokémon gegen Pokébälle (je 100 Bälle).</div>
+          <div style="font-size:12px; color:#cbd5e1;">KP: 100 Bälle | Angriff &amp; Spezial: je 50 Bälle.</div>
           <div id="coach-balls-display" style="margin-top:8px; display:inline-block; background:rgba(56,189,248,0.15); border:1px solid #38bdf8; color:#38bdf8; padding:4px 12px; border-radius:999px; font-size:13px; font-weight:bold;"></div>
         </div>
         <div id="coach-team-select" style="display:flex; gap:6px; justify-content:center; flex-wrap:wrap; margin-bottom:10px;"></div>
@@ -1967,7 +1997,7 @@ function closeMerchantEncounter() {
 }
 
 /* =========================================================
-   WERTE-COACH (5% BEGEGNUNG, UNBEGRENZT SOLANGE BÄLLE REICHEN)
+   WERTE-COACH (5% BEGEGNUNG: 100 BÄLLE KP | 50 BÄLLE ATK/SPC)
    ========================================================= */
 let selectedCoachTeamIndex = 0;
 
@@ -2000,7 +2030,6 @@ function renderStatCoachModal() {
 
   const mon = team[selectedCoachTeamIndex];
   const balls = currentSaveData.pokeballs || 0;
-  const canAfford = balls >= 100;
 
   const ballsDisplay = document.getElementById('coach-balls-display');
   if (ballsDisplay) ballsDisplay.innerText = `🔴 Deine Pokébälle: ${balls}`;
@@ -2038,29 +2067,33 @@ function renderStatCoachModal() {
   const btnBox = document.getElementById('coach-upgrade-buttons');
   if (btnBox) {
     const upgrades = [
-      { type: 'hp',  label: '❤️ +5 Max-KP',         sub: `${mon.maxHp} ➔ ${mon.maxHp + 5}` },
-      { type: 'atk', label: '⚔️ +2 Angriff',        sub: `${currentAtk} ➔ ${currentAtk + 2}` },
-      { type: 'spc', label: '🔥 +2 Spezialangriff', sub: `${currentSpc} ➔ ${currentSpc + 2}` }
+      { type: 'hp',  label: '❤️ +5 Max-KP',         sub: `${mon.maxHp} ➔ ${mon.maxHp + 5}`,         price: 100 },
+      { type: 'atk', label: '⚔️ +2 Angriff',        sub: `${currentAtk} ➔ ${currentAtk + 2}`,       price: 50 },
+      { type: 'spc', label: '🔥 +2 Spezialangriff', sub: `${currentSpc} ➔ ${currentSpc + 2}`,       price: 50 }
     ];
 
-    btnBox.innerHTML = upgrades.map(u => `
-      <div style="display:flex; justify-content:space-between; align-items:center; background:rgba(255,255,255,0.07); padding:9px 11px; border-radius:10px; gap:10px;">
-        <div>
-          <div style="font-size:13px; font-weight:bold; color:#fff;">${u.label}</div>
-          <div style="font-size:11px; color:#94a3b8;">${u.sub}</div>
+    btnBox.innerHTML = upgrades.map(u => {
+      const canAfford = balls >= u.price;
+      return `
+        <div style="display:flex; justify-content:space-between; align-items:center; background:rgba(255,255,255,0.07); padding:9px 11px; border-radius:10px; gap:10px;">
+          <div>
+            <div style="font-size:13px; font-weight:bold; color:#fff;">${u.label}</div>
+            <div style="font-size:11px; color:#94a3b8;">${u.sub}</div>
+          </div>
+          <button type="button" class="btn-primary" style="width:auto; padding:6px 10px; font-size:11px; white-space:nowrap; opacity:${canAfford ? '1' : '0.4'};" ${canAfford ? '' : 'disabled'} onclick="buyStatCoachUpgrade('${u.type}')">${u.price} 🔴</button>
         </div>
-        <button type="button" class="btn-primary" style="width:auto; padding:6px 10px; font-size:11px; white-space:nowrap; opacity:${canAfford ? '1' : '0.4'};" ${canAfford ? '' : 'disabled'} onclick="buyStatCoachUpgrade('${u.type}')">100 🔴</button>
-      </div>
-    `).join('');
+      `;
+    }).join('');
   }
 }
 
 function buyStatCoachUpgrade(statType) {
   const team = currentSaveData.pokemonTeam || [];
   const mon = team[selectedCoachTeamIndex];
-  if (!mon || (currentSaveData.pokeballs || 0) < 100) return;
+  const price = (statType === 'hp') ? 100 : 50;
+  if (!mon || (currentSaveData.pokeballs || 0) < price) return;
 
-  currentSaveData.pokeballs -= 100;
+  currentSaveData.pokeballs -= price;
 
   if (statType === 'hp') {
     mon.maxHp = (mon.maxHp || 50) + 5;
@@ -2156,6 +2189,8 @@ function startTrainingMatch(partnerMon) {
 
   currentEnemy = { ...partnerMon, hp: partnerMon.maxHp };
   playerBattlePokemon = currentSaveData.pokemonTeam[0];
+  battleParticipants = new Set();
+  resetEnemySpecialState();
   playerEnergy = 0;
   isPlayerTurn = true;
   isEnemyAttacking = false;
@@ -2296,6 +2331,8 @@ function startBattleFromScan(rawPokemonData) {
   currentEnemy = prepareSpawnPokemon(baseData, playerMaxStage);
 
   playerBattlePokemon = team[0];
+  battleParticipants = new Set();
+  resetEnemySpecialState();
   isTrainingMode = false;
   isTrainerBattle = false;
   currentTrainer = null;
@@ -2411,6 +2448,8 @@ function startTrainerBattle() {
 
   currentEnemy = currentTrainer.team[0];
   playerBattlePokemon = team[0];
+  battleParticipants = new Set();
+  resetEnemySpecialState();
   playerEnergy = 0;
   isPlayerTurn = true;
   isEnemyAttacking = false;
@@ -2517,7 +2556,8 @@ function updateBattleUI() {
   document.getElementById('enemy-hp-text').innerText = `${currentEnemy.hp} / ${currentEnemy.maxHp} KP`;
   document.getElementById('enemy-hp-bar').style.width = Math.max(0, (currentEnemy.hp / currentEnemy.maxHp) * 100) + "%";
 
-  document.getElementById('player-title').innerText = `${playerBattlePokemon.name.toUpperCase()} (LV. ${playerBattlePokemon.level || 1})`;
+  const matchupArrow = getMatchupArrowHtml(playerBattlePokemon, currentEnemy);
+  document.getElementById('player-title').innerHTML = `${playerBattlePokemon.name.toUpperCase()} (LV. ${playerBattlePokemon.level || 1})${matchupArrow}`;
   document.getElementById('player-hp-text').innerText = `${playerBattlePokemon.hp}/${playerBattlePokemon.maxHp}`;
   document.getElementById('player-hp-bar').style.width = Math.max(0, (playerBattlePokemon.hp / playerBattlePokemon.maxHp) * 100) + "%";
 
@@ -2740,6 +2780,8 @@ function triggerElementalFX(elementType, direction = 'up') {
 }
 
 function getDamageEffectTag(res) {
+  if (res.multiplier === 2.0) return " • Steinhaut zerschmettert (2,0×)!";
+  if (res.multiplier === 1.5) return " • Spezial bricht Steinhaut (1,5×)!";
   if (res.multiplier === 1.4) return " • Sehr effektiv (1,4×)!";
   if (res.multiplier === 0.7) return " • Steinhaut vs. Schwäche (0,7×)!";
   if (res.multiplier === 0.5) return " • Steinhaut dämpft (0,5×)!";
@@ -2751,10 +2793,11 @@ function executePlayerAttack() {
 
   isPlayerTurn = false;
   isEnemyAttacking = true;
+  battleParticipants.add(playerBattlePokemon);
 
   const playerImg = document.getElementById('player-card-img');
   const enemyImg = document.getElementById('enemy-card-img');
-  const enemyDodges = Math.random() <= 0.15;
+  const enemyDodges = Math.random() <= 0.20;
 
   if (playerImg) playerImg.classList.add('anim-player-tackle');
   playPunchSound();
@@ -2762,30 +2805,18 @@ function executePlayerAttack() {
   if (enemyDodges) {
     setTimeout(() => {
       if (enemyImg) enemyImg.classList.add('anim-dodge-right');
-      if(typeof CatchEngine !== 'undefined') CatchEngine.showFeedback("DANEBEN!");
+      if (typeof CatchEngine !== 'undefined') CatchEngine.showFeedback("DANEBEN!");
       try { playBeep(900, 0.15); } catch(e){}
+
+      enemyEnergy++;
+      updateBattleUI();
+      document.getElementById('battle-warning-box').innerText = `💨 ${currentEnemy.name} weicht aus! (+1 Gegner-Energie)`;
     }, 150);
 
     setTimeout(() => {
       if (playerImg) playerImg.classList.remove('anim-player-tackle');
       if (enemyImg) enemyImg.classList.remove('anim-dodge-right');
-
-      triggerElementalFX(currentEnemy.type, 'down');
-      const rawCounterDmg = Math.round(currentEnemy.maxHp * 0.40);
-      const counterRes = calculateElementalDamage(currentEnemy, playerBattlePokemon, rawCounterDmg, true);
-      playerBattlePokemon.hp = Math.max(0, playerBattlePokemon.hp - counterRes.damage);
-
-      document.getElementById('battle-warning-box').innerText = `🔥 GEGNER WEICHT AUS & KONTERT! (-${counterRes.damage} KP${getDamageEffectTag(counterRes)})`;
-
-      setTimeout(() => {
-        isEnemyAttacking = false;
-        if (playerBattlePokemon.hp <= 0) {
-          handlePokemonKnockout();
-        } else {
-          isPlayerTurn = true;
-          updateBattleUI();
-        }
-      }, 700);
+      setTimeout(scheduleEnemyAttack, 500);
     }, 550);
 
   } else {
@@ -2806,7 +2837,7 @@ function executePlayerAttack() {
       if (enemyImg) enemyImg.classList.remove('anim-hit-shake');
 
       if (currentEnemy.hp <= 0) {
-        if(typeof winBattle === 'function') return winBattle();
+        if (typeof winBattle === 'function') return winBattle();
       }
       setTimeout(scheduleEnemyAttack, 600);
     }, 500);
@@ -2818,16 +2849,35 @@ function executePlayerSpecial() {
 
   isPlayerTurn = false;
   isEnemyAttacking = true;
+  battleParticipants.add(playerBattlePokemon);
   playerEnergy = 0;
+  updateBattleUI();
 
   const enemyImg = document.getElementById('enemy-card-img');
   const type = playerBattlePokemon.type.toUpperCase();
+  const enemyDodges = Math.random() <= 0.10;
 
   document.getElementById('battle-warning-box').innerText = `🔥 SPEZIALANGRIFF (${type}) WIRD AUFGELADEN!`;
   triggerElementalFX(playerBattlePokemon.type, 'up');
 
   setTimeout(() => {
-    const rawDmg = Math.round(playerBattlePokemon.maxHp * 0.50) + (playerBattlePokemon.specialAttack || 0);
+    if (enemyDodges) {
+      if (enemyImg) enemyImg.classList.add('anim-dodge-right');
+      if (typeof CatchEngine !== 'undefined') CatchEngine.showFeedback("DANEBEN!");
+      try { playBeep(900, 0.15); } catch(e){}
+
+      enemyEnergy++;
+      updateBattleUI();
+      document.getElementById('battle-warning-box').innerText = `💨 ${currentEnemy.name} weicht dem Spezialangriff aus! (+1 Gegner-Energie)`;
+
+      setTimeout(() => {
+        if (enemyImg) enemyImg.classList.remove('anim-dodge-right');
+        setTimeout(scheduleEnemyAttack, 700);
+      }, 600);
+      return;
+    }
+
+    const rawDmg = Math.round(playerBattlePokemon.maxHp * 0.20) + (playerBattlePokemon.specialAttack || 0);
     const specRes = calculateElementalDamage(playerBattlePokemon, currentEnemy, rawDmg, true);
 
     currentEnemy.hp = Math.max(0, currentEnemy.hp - specRes.damage);
@@ -2839,7 +2889,7 @@ function executePlayerSpecial() {
     setTimeout(() => {
       if (enemyImg) enemyImg.classList.remove('anim-hit-shake');
       if (currentEnemy.hp <= 0) {
-        if(typeof winBattle === 'function') return winBattle();
+        if (typeof winBattle === 'function') return winBattle();
       }
       setTimeout(scheduleEnemyAttack, 800);
     }, 600);
@@ -2848,28 +2898,39 @@ function executePlayerSpecial() {
 }
 
 function scheduleEnemyAttack() {
-  if (currentEnemy.hp <= 0 || playerBattlePokemon.hp <= 0) return;
+  if (!currentEnemy || !playerBattlePokemon || currentEnemy.hp <= 0 || playerBattlePokemon.hp <= 0) return;
 
   isEnemyAttacking = true;
   isPlayerTurn = false;
 
+  const isEnemySpecial = enemyEnergy >= enemySpecialThreshold;
+  pendingEnemyAttackIsSpecial = isEnemySpecial;
+
   const dodgeBtn = document.getElementById('btn-dodge-action');
-  const shouldOfferDodge = Math.random() <= 0.25;
+  const dodgeChance = isEnemySpecial ? 0.50 : 0.30;
+  const dodgeWindowMs = isEnemySpecial ? 750 : 1000;
+  const shouldOfferDodge = Math.random() <= dodgeChance;
 
   if (shouldOfferDodge && dodgeBtn) {
     isDodgeWindowActive = true;
     dodgeBtn.classList.remove('hidden');
 
+    if (isEnemySpecial) {
+      document.getElementById('battle-warning-box').innerText = `🔥 ACHTUNG! ${currentEnemy.name} startet SPEZIALANGRIFF!`;
+    } else {
+      document.getElementById('battle-warning-box').innerText = `⚠️ ${currentEnemy.name} holt aus!`;
+    }
+
     dodgeTimer = setTimeout(() => {
       if (isDodgeWindowActive) {
         isDodgeWindowActive = false;
         dodgeBtn.classList.add('hidden');
-        executeEnemyDamage();
+        executeEnemyDamage(isEnemySpecial);
       }
-    }, 1000);
+    }, dodgeWindowMs);
 
   } else {
-    executeEnemyDamage();
+    executeEnemyDamage(isEnemySpecial);
   }
 }
 
@@ -2878,6 +2939,14 @@ function onPlayerDodgeClick() {
   clearTimeout(dodgeTimer);
   isDodgeWindowActive = false;
 
+  const dodgedSpecial = pendingEnemyAttackIsSpecial;
+  if (dodgedSpecial) {
+    resetEnemySpecialState();
+  } else {
+    enemyEnergy++;
+    pendingEnemyAttackIsSpecial = false;
+  }
+
   const dodgeBtn = document.getElementById('btn-dodge-action');
   if (dodgeBtn) dodgeBtn.classList.add('hidden');
 
@@ -2885,12 +2954,15 @@ function onPlayerDodgeClick() {
   if (playerImg) playerImg.classList.add('anim-dodge-left');
 
   try { playBeep(1200, 0.2); } catch(e){}
-  if(typeof CatchEngine !== 'undefined') CatchEngine.showFeedback("DANEBEN!");
+  if (typeof CatchEngine !== 'undefined') CatchEngine.showFeedback("DANEBEN!");
 
-  playerEnergy = 3;
+  playerEnergy = Math.min(3, playerEnergy + 1);
   updateBattleUI();
 
-  document.getElementById('battle-warning-box').innerText = `⚡ PERFEKT AUSGEWICHEN! Spezial bereit!`;
+  const energyHint = (playerEnergy >= 3) ? "Spezial bereit!" : `Energie: ${playerEnergy}/3`;
+  document.getElementById('battle-warning-box').innerText = dodgedSpecial
+    ? `⚡ SPEZIALANGRIFF AUSGEWICHEN! (+1 Energie • ${energyHint})`
+    : `⚡ AUSGEWICHEN! (+1 Energie • ${energyHint})`;
 
   setTimeout(() => {
     if (playerImg) playerImg.classList.remove('anim-dodge-left');
@@ -2900,10 +2972,49 @@ function onPlayerDodgeClick() {
   }, 600);
 }
 
-function executeEnemyDamage() {
+function executeEnemyDamage(isSpecial = false) {
   const enemyImg = document.getElementById('enemy-card-img');
   const playerImg = document.getElementById('player-card-img');
+  pendingEnemyAttackIsSpecial = false;
 
+  if (isSpecial) {
+    resetEnemySpecialState();
+    const enemyType = (currentEnemy.type || 'normal').toUpperCase();
+    document.getElementById('battle-warning-box').innerText = `🔥 ${currentEnemy.name} setzt SPEZIALANGRIFF (${enemyType}) ein!`;
+    triggerElementalFX(currentEnemy.type, 'down');
+
+    setTimeout(() => {
+      const rawDmg = Math.round(currentEnemy.maxHp * 0.40);
+      const enemyRes = calculateElementalDamage(currentEnemy, playerBattlePokemon, rawDmg, true);
+      playerBattlePokemon.hp = Math.max(0, playerBattlePokemon.hp - enemyRes.damage);
+      updateBattleUI();
+
+      if (playerImg) {
+        playerImg.classList.add('direct-hit-flash');
+        try { playBeep(180, 0.25); } catch(e){}
+      }
+
+      document.getElementById('battle-warning-box').innerText = `🔥 ${currentEnemy.name} Spezial-Treffer! (-${enemyRes.damage} KP${getDamageEffectTag(enemyRes)})`;
+
+      setTimeout(() => {
+        if (playerImg) playerImg.classList.remove('direct-hit-flash');
+      }, 400);
+
+      isEnemyAttacking = false;
+
+      setTimeout(() => {
+        if (playerBattlePokemon.hp <= 0) {
+          handlePokemonKnockout();
+        } else {
+          isPlayerTurn = true;
+          updateBattleUI();
+        }
+      }, 800);
+    }, 900);
+    return;
+  }
+
+  enemyEnergy++;
   if (enemyImg) enemyImg.classList.add('anim-enemy-tackle');
   playPunchSound();
 
@@ -2954,6 +3065,7 @@ function openBattleTeamModal() {
 
   currentSaveData.pokemonTeam.forEach((p, idx) => {
     const isCurrent = (idx === 0);
+    const matchupArrow = getMatchupArrowHtml(p, currentEnemy);
     const div = document.createElement('div');
     div.className = "pokemon-row";
     div.style.cssText = `display:flex; align-items:center; justify-content:space-between; background:${isCurrent ? 'rgba(56,189,248,0.2)' : 'rgba(255,255,255,0.05)'}; padding:8px 12px; border-radius:10px; margin-bottom:6px; border: ${isCurrent ? '1px solid #38bdf8' : 'none'};`;
@@ -2962,7 +3074,7 @@ function openBattleTeamModal() {
       <div style="display:flex; align-items:center; gap:10px;">
         <img src="${p.cardUrl}" alt="${p.name}" style="width:38px; height:38px; object-fit:contain;">
         <div style="text-align:left;">
-          <strong>${p.name}</strong> <span style="font-size:11px; color:#aaa;">Lv. ${p.level}</span>
+          <strong>${p.name}</strong>${matchupArrow} <span style="font-size:11px; color:#aaa;">Lv. ${p.level}</span>
           <div style="font-size:11px; color:${p.hp > 0 ? '#4cd137' : '#e74c3c'};">KP: ${p.hp}/${p.maxHp} ${isCurrent ? '(Aktiv)' : ''}</div>
         </div>
       </div>
@@ -3024,7 +3136,8 @@ function switchBattlePokemon(newTeamIndex) {
 }
 
 function handlePokemonKnockout() {
-  if(typeof CatchEngine !== 'undefined') CatchEngine.stopCatchSession();
+  if (typeof CatchEngine !== 'undefined') CatchEngine.stopCatchSession();
+  pendingEnemyAttackIsSpecial = false;
 
   const mon = playerBattlePokemon;
   mon.hp = 0;
@@ -3110,7 +3223,8 @@ function attemptEscape() {
 function runFromBattle() {
   clearTimeout(dodgeTimer);
   isDodgeWindowActive = false;
-  if(typeof CatchEngine !== 'undefined') CatchEngine.stopCatchSession();
+  pendingEnemyAttackIsSpecial = false;
+  if (typeof CatchEngine !== 'undefined') CatchEngine.stopCatchSession();
   try { playBeep(300, 0.2); } catch(e){}
   showScreen('screen-radar-hud');
 }
