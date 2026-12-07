@@ -1,6 +1,6 @@
 /* =========================================================
    POKÉMON REAL-LIFE RPG - APP.JS (TEIL 1 VON 4)
-   1. SETUP, SYSTEM & DATENBANK (151 KANTO POKÉMON)
+   1. SETUP, SYSTEM, ELEMENT-REGELN & DATENBANK (151 KANTO POKÉMON)
    ========================================================= */
 
 // Service Worker & Cache-Auto-Update (verhindert veraltete Dateien auf dem Handy)
@@ -168,6 +168,60 @@ const EVOLUTION_CHAINS = {
 };
 
 /* =========================================================
+   ELEMENT-SCHWÄCHEN & GESTEIN-SONDERREGEL
+   - Reguläre Schwäche: 1,4x Schaden
+   - Gestein (2 Schwächen: wasser, pflanze):
+     * Normaler Angriff: 0,5x (bei Wasser/Pflanze 0,5 * 1,4 = 0,7x)
+     * Spezialangriff: volle 1,4x bei Wasser/Pflanze, sonst 1,0x
+   ========================================================= */
+const ELEMENT_WEAKNESSES = {
+  pflanze: ["feuer"],
+  feuer: ["wasser"],
+  wasser: ["pflanze"],
+  käfer: ["feuer"],
+  normal: ["kampf"],
+  gift: ["psycho"],
+  elektro: ["boden"],
+  boden: ["wasser"],
+  fee: ["gift"],
+  kampf: ["psycho"],
+  psycho: ["geist"],
+  gestein: ["wasser", "pflanze"],
+  geist: ["drache"],
+  eis: ["elektro"],
+  drache: ["eis"]
+};
+
+const ELEMENT_STONE_META = {
+  feuer:   { icon: "🔥", baseName: "Feuerstein",  typeLabel: "Feuer" },
+  wasser:  { icon: "💧", baseName: "Wasserstein", typeLabel: "Wasser" },
+  elektro: { icon: "⚡", baseName: "Donnerstein", typeLabel: "Elektro" },
+  pflanze: { icon: "🍃", baseName: "Blattstein",  typeLabel: "Pflanze" }
+};
+
+function calculateElementalDamage(attacker, defender, baseDamage, isSpecial = false) {
+  const atkType = (attacker?.type || "normal").toLowerCase();
+  const defType = (defender?.type || "normal").toLowerCase();
+  const weaknesses = ELEMENT_WEAKNESSES[defType] || [];
+  const isWeaknessHit = weaknesses.includes(atkType);
+
+  let multiplier = 1.0;
+
+  if (defType === "gestein" && !isSpecial) {
+    multiplier = isWeaknessHit ? 0.7 : 0.5;
+  } else if (isWeaknessHit) {
+    multiplier = 1.4;
+  }
+
+  return {
+    damage: Math.max(1, Math.round(baseDamage * multiplier)),
+    multiplier: multiplier,
+    isWeaknessHit: isWeaknessHit,
+    isRockArmor: defType === "gestein" && !isSpecial
+  };
+}
+
+/* =========================================================
    VOLLSTÄNDIGE 151 POKÉMON DATENBANK (KANTO REGION)
    ========================================================= */
 const POKEMON_DATABASE = [
@@ -326,7 +380,7 @@ const POKEMON_DATABASE = [
 
 /* =========================================================
    POKÉMON REAL-LIFE RPG - APP.JS (TEIL 2 VON 4)
-   2. STATE, GPS, MENÜS & STARTER-INITIALISIERUNG
+   2. STATE, GPS, MENÜS, ITEMS (SUPERTRANK/STEINE) & STARTER
    ========================================================= */
 
 // Menü & UI State
@@ -365,7 +419,10 @@ let currentSaveData = {
   maxExp: 100,
   pokeballs: 10,
   potions: 2,
+  superPotions: 0,
   rareCandies: 0,
+  evolutionStones: [],
+  scanBoosterUntil: 0,
   pokemonTeam: [],
   pokemonBox: [],
   homePos: null,
@@ -533,12 +590,10 @@ function saveHomeLocationFromMap() {
   }
 }
 
-
 function closeHomeMapModal() {
   isSettingHomeForNewGame = false;
   document.getElementById('modal-home-map').classList.add('hidden');
 }
-
 
 /* ENTKOPPELTE KOMPASS-RECHTE (OHNE REJECTION-BLOCKER) */
 function requestCompassPermission() {
@@ -803,7 +858,22 @@ function onSlotSelected(slotNum) {
       alert("Dieser Speicherplatz ist leer! Bitte starte ein Neues Spiel.");
     }
   } else {
-    currentSaveData = { level: 1, exp: 0, maxExp: 100, pokeballs: 10, potions: 2, rareCandies: 0, pokemonTeam: [], pokemonBox: [], homePos: null, caughtLegendaries: [], pokedex: [] };
+    currentSaveData = {
+      level: 1,
+      exp: 0,
+      maxExp: 100,
+      pokeballs: 10,
+      potions: 2,
+      superPotions: 0,
+      rareCandies: 0,
+      evolutionStones: [],
+      scanBoosterUntil: 0,
+      pokemonTeam: [],
+      pokemonBox: [],
+      homePos: null,
+      caughtLegendaries: [],
+      pokedex: []
+    };
     isSettingHomeForNewGame = true;
     openHomeMapModal();
   }
@@ -836,17 +906,21 @@ function chooseStarter(type, element) {
 
 /* STARTER POKÉMON INITIALISIERUNG (EXAKT 50 KP RARE BASIC) */
 function confirmStarter() {
+  const reqExp = getRequiredExpForLevel(1);
   const starters = {
-    bisasam:  { name: "Bisasam", type: "pflanze", stage: 0, isRare: true, isSingleStage: false, level: 1, hp: 50, maxHp: 50, cardUrl: "https://images.pokemontcg.io/base1/44_hires.png", weakness: "feuer", exp: 0, maxExp: 75, attack: 10, specialAttack: 16 },
-    glumanda: { name: "Glumanda", type: "feuer", stage: 0, isRare: true, isSingleStage: false, level: 1, hp: 50, maxHp: 50, cardUrl: "https://images.pokemontcg.io/base1/46_hires.png", weakness: "wasser", exp: 0, maxExp: 75, attack: 10, specialAttack: 16 },
-    schiggy:  { name: "Schiggy", type: "wasser", stage: 0, isRare: true, isSingleStage: false, level: 1, hp: 50, maxHp: 50, cardUrl: "https://images.pokemontcg.io/base1/63_hires.png", weakness: "pflanze", exp: 0, maxExp: 75, attack: 10, specialAttack: 16 }
+    bisasam:  { name: "Bisasam", type: "pflanze", stage: 0, isRare: true, isSingleStage: false, level: 1, hp: 50, maxHp: 50, cardUrl: "https://images.pokemontcg.io/base1/44_hires.png", weakness: "feuer", exp: 0, maxExp: reqExp, attack: 10, specialAttack: 16, bonusAttack: 0 },
+    glumanda: { name: "Glumanda", type: "feuer", stage: 0, isRare: true, isSingleStage: false, level: 1, hp: 50, maxHp: 50, cardUrl: "https://images.pokemontcg.io/base1/46_hires.png", weakness: "wasser", exp: 0, maxExp: reqExp, attack: 10, specialAttack: 16, bonusAttack: 0 },
+    schiggy:  { name: "Schiggy", type: "wasser", stage: 0, isRare: true, isSingleStage: false, level: 1, hp: 50, maxHp: 50, cardUrl: "https://images.pokemontcg.io/base1/63_hires.png", weakness: "pflanze", exp: 0, maxExp: reqExp, attack: 10, specialAttack: 16, bonusAttack: 0 }
   };
 
   currentSaveData.pokemonTeam = [starters[selectedStarter]];
   currentSaveData.pokemonBox = [];
   currentSaveData.pokeballs = 10;
   currentSaveData.potions = 2;
+  currentSaveData.superPotions = 0;
   currentSaveData.rareCandies = 0;
+  currentSaveData.evolutionStones = [];
+  currentSaveData.scanBoosterUntil = 0;
   currentSaveData.pokedex = [];
   registerPokemonInPokedex(starters[selectedStarter].name);
 
@@ -860,7 +934,6 @@ function confirmStarter() {
   showScreen('screen-radar-hud');
 }
 
-
 function saveCurrentData() {
   if (activeSlot) {
     localStorage.setItem('pokemon_rl_slot_' + activeSlot, JSON.stringify(currentSaveData));
@@ -869,7 +942,10 @@ function saveCurrentData() {
 
 function loadDashboard() {
   if (currentSaveData.potions === undefined) currentSaveData.potions = 2;
+  if (currentSaveData.superPotions === undefined) currentSaveData.superPotions = 0;
   if (currentSaveData.rareCandies === undefined) currentSaveData.rareCandies = 0;
+  if (!Array.isArray(currentSaveData.evolutionStones)) currentSaveData.evolutionStones = [];
+  if (currentSaveData.scanBoosterUntil === undefined) currentSaveData.scanBoosterUntil = 0;
 
   // Falls aus altem Spielstand mehr als 3 Pokémon im Team sind -> Überschuss automatisch in die Box
   if (!currentSaveData.pokemonBox) currentSaveData.pokemonBox = [];
@@ -877,15 +953,16 @@ function loadDashboard() {
     const movedMon = currentSaveData.pokemonTeam.pop();
     currentSaveData.pokemonBox.push(movedMon);
   }
-  saveCurrentData();
 
-    syncPokedexWithOwned();
+  syncPokedexWithOwned();
   [...(currentSaveData.pokemonTeam || []), ...(currentSaveData.pokemonBox || [])].forEach(mon => {
     mon.maxExp = getRequiredExpForLevel(mon.level || 1);
     if ((mon.exp || 0) >= mon.maxExp) {
       mon.exp = mon.maxExp - 1;
     }
   });
+  saveCurrentData();
+
   document.getElementById('scan-active-mon').innerText = currentSaveData.pokemonTeam[0]?.name || '--';
   document.getElementById('menu-item-pokeballs').innerText = currentSaveData.pokeballs;
   
@@ -904,11 +981,134 @@ function loadDashboard() {
   const candyList = document.getElementById('candy-target-list');
   if (candyList) candyList.classList.add('hidden');
 
-    renderPokemonTeam();
+  renderExtraItemsUI();
+  renderPokemonTeam();
   renderPokedexAlbum();
   if (typeof updateHomeZoneUI === 'function') updateHomeZoneUI();
+  if (typeof updateScanBoosterUI === 'function') updateScanBoosterUI();
 }
 
+/* ZUSATZ-ITEMS IM BEUTEL (SUPERTRÄNKE, RADAR-BOOSTER, ELEMENTSTEINE) */
+function renderExtraItemsUI() {
+  const itemsTab = document.getElementById('mtab-content-items');
+  if (!itemsTab) return;
+
+  let extraBox = document.getElementById('extra-items-container');
+  if (!extraBox) {
+    extraBox = document.createElement('div');
+    extraBox.id = 'extra-items-container';
+    extraBox.style.cssText = "margin-top:12px; display:flex; flex-direction:column; gap:8px;";
+    itemsTab.appendChild(extraBox);
+  }
+
+  const superPotions = currentSaveData.superPotions || 0;
+  const boosterRemainingMs = Math.max(0, (currentSaveData.scanBoosterUntil || 0) - Date.now());
+  const boosterText = boosterRemainingMs > 0
+    ? `Aktiv (noch ${Math.ceil(boosterRemainingMs / 60000)} Min.)`
+    : "Inaktiv";
+
+  const stones = currentSaveData.evolutionStones || [];
+  let stonesHtml = `<div style="font-size:12px; color:#888; font-style:italic; padding:4px 0;">Keine Elementsteine im Beutel.</div>`;
+
+  if (stones.length > 0) {
+    stonesHtml = stones.map((stone, idx) => {
+      const meta = ELEMENT_STONE_META[stone.element] || { icon: "💎", baseName: "Elementstein", typeLabel: stone.element };
+      const sizeText = stone.size === 'large' ? 'Groß (Endstufe)' : 'Klein (Basis ➔ Stufe 1)';
+      return `
+        <div style="display:flex; justify-content:space-between; align-items:center; background:rgba(255,255,255,0.06); padding:7px 10px; border-radius:8px; gap:8px;">
+          <div style="text-align:left; font-size:12px;">
+            <strong>${meta.icon} ${stone.label}</strong>
+            <div style="font-size:10px; color:#cbd5e1;">${sizeText}</div>
+          </div>
+          <button type="button" class="btn-primary" style="width:auto; padding:5px 10px; font-size:10px;" onclick="openStoneSelection(${idx})">Einsetzen</button>
+        </div>
+      `;
+    }).join('');
+  }
+
+  extraBox.innerHTML = `
+    <div style="display:flex; justify-content:space-between; align-items:center; background:rgba(56,189,248,0.12); border:1px solid rgba(56,189,248,0.35); padding:8px 12px; border-radius:10px;">
+      <span style="font-size:13px;">🧪 <strong>Supertränke</strong> <span style="font-size:11px; color:#94a3b8;">(+50 KP im Kampf)</span></span>
+      <strong style="color:#38bdf8;">${superPotions}</strong>
+    </div>
+    <div style="display:flex; justify-content:space-between; align-items:center; background:rgba(250,204,21,0.10); border:1px solid rgba(250,204,21,0.35); padding:8px 12px; border-radius:10px;">
+      <span style="font-size:13px;">⚡ <strong>Radar-Booster</strong> <span style="font-size:11px; color:#94a3b8;">(½ Power-Scan)</span></span>
+      <strong style="color:${boosterRemainingMs > 0 ? '#4cd137' : '#94a3b8'}; font-size:12px;">${boosterText}</strong>
+    </div>
+    <div style="background:rgba(168,85,247,0.10); border:1px solid rgba(168,85,247,0.35); padding:10px 12px; border-radius:10px;">
+      <div style="font-size:13px; font-weight:bold; color:#e9d5ff; margin-bottom:6px; text-align:left;">💎 Elementsteine (${stones.length})</div>
+      <div style="display:flex; flex-direction:column; gap:6px;">${stonesHtml}</div>
+      <div id="stone-target-list" class="hidden" style="margin-top:8px; padding-top:8px; border-top:1px solid rgba(255,255,255,0.12);"></div>
+    </div>
+  `;
+}
+
+function canUseEvolutionStone(mon, stone) {
+  if (!mon || !stone) return false;
+  const evoData = EVOLUTION_CHAINS[mon.name];
+  if (!evoData) return false;
+  const monType = (mon.type || '').toLowerCase();
+  if (monType !== stone.element) return false;
+
+  const stage = mon.stage || 0;
+  if (stone.size === 'small') {
+    return stage === 0 && !evoData.isTwoStage;
+  }
+  if (stone.size === 'large') {
+    if (evoData.isTwoStage) return stage === 0;
+    return stage === 1;
+  }
+  return false;
+}
+
+function openStoneSelection(stoneIndex) {
+  const stones = currentSaveData.evolutionStones || [];
+  const stone = stones[stoneIndex];
+  const container = document.getElementById('stone-target-list');
+  if (!stone || !container) return;
+
+  const matching = (currentSaveData.pokemonTeam || [])
+    .map((mon, teamIdx) => ({ mon, teamIdx }))
+    .filter(entry => canUseEvolutionStone(entry.mon, stone));
+
+  container.classList.remove('hidden');
+
+  if (matching.length === 0) {
+    const meta = ELEMENT_STONE_META[stone.element] || { typeLabel: stone.element };
+    const reqText = stone.size === 'small'
+      ? `ein Basis-Pokémon (${meta.typeLabel}) aus einer 3-Stufen-Kette`
+      : `ein Stufe-1-Pokémon (${meta.typeLabel}) oder ein Basis-Pokémon (${meta.typeLabel}) aus einer 2-Stufen-Kette`;
+    container.innerHTML = `<div style="font-size:12px; color:#fca5a5; text-align:left;">Kein passendes Team-Pokémon für <strong>${stone.label}</strong> gefunden. Benötigt: ${reqText}.</div>`;
+    return;
+  }
+
+  container.innerHTML = `<div style="font-size:12px; color:#ffcb05; font-weight:bold; margin-bottom:6px; text-align:left;">Wähle Pokémon für ${stone.label}:</div>`;
+  matching.forEach(({ mon, teamIdx }) => {
+    const nextName = EVOLUTION_CHAINS[mon.name]?.next || '???';
+    const row = document.createElement('div');
+    row.style.cssText = "display:flex; justify-content:space-between; align-items:center; padding:6px 8px; margin-bottom:4px; background:rgba(255,255,255,0.08); border-radius:8px; gap:8px;";
+    row.innerHTML = `
+      <span style="font-size:12px; text-align:left;"><strong>${mon.name}</strong> ➔ <span style="color:#ffcb05;">${nextName}</span></span>
+      <button type="button" class="btn-primary" style="width:auto; padding:4px 10px; font-size:10px;" onclick="useEvolutionStoneOn(${stoneIndex}, ${teamIdx})">✨ Entwickeln</button>
+    `;
+    container.appendChild(row);
+  });
+}
+
+function useEvolutionStoneOn(stoneIndex, teamIndex) {
+  const stones = currentSaveData.evolutionStones || [];
+  const stone = stones[stoneIndex];
+  const mon = (currentSaveData.pokemonTeam || [])[teamIndex];
+  if (!stone || !mon || !canUseEvolutionStone(mon, stone)) return;
+
+  stones.splice(stoneIndex, 1);
+  saveCurrentData();
+  loadDashboard();
+  closeMenuModal();
+
+  pendingEvoPokemon = mon;
+  triggerBackgroundEvolution(mon);
+}
 
 function openCandySelection() {
   if ((currentSaveData.rareCandies || 0) <= 0) {
@@ -939,7 +1139,7 @@ function useRareCandyOn(teamIndex) {
   if (!mon) return;
 
   currentSaveData.rareCandies--;
-    mon.maxExp = getRequiredExpForLevel(mon.level || 1);
+  mon.maxExp = getRequiredExpForLevel(mon.level || 1);
   const expNeeded = Math.max(1, mon.maxExp - (mon.exp || 0));
 
   const leveledUp = addPokemonExp(mon, expNeeded);
@@ -1008,7 +1208,7 @@ function renderPokemonTeam() {
     const hp = p.hp || 0;
     const maxHp = Math.max(1, p.maxHp || 1);
     const exp = p.exp || 0;
-    const maxExp = p.maxExp || (50 + (level * level * 25));
+    const maxExp = p.maxExp || getRequiredExpForLevel(level);
     const missingExp = Math.max(0, maxExp - exp);
 
     const hpPct = Math.max(0, Math.min(100, (hp / maxHp) * 100));
@@ -1168,10 +1368,10 @@ function getDailyLevel1To5Pool() {
 
   return [...fixedPokemon, ...dailyChosen];
 }
-
+Hier ist der nächste Teil
 /* =========================================================
    POKÉMON REAL-LIFE RPG - APP.JS (TEIL 3 VON 4)
-   3. SPAWN-LOGIK, RADAR, KAMPFSYSTEM & FANG-ENGINE
+   3. SPAWN-LOGIK, RADAR, HÄNDLER, COACH, KAMPFSYSTEM & FANG-ENGINE
    ========================================================= */
 
 /* DYNAMISCHE SPAWN-WAHRSCHEINLICHKEIT NACH TEAM-ZUSAMMENSETZUNG
@@ -1193,10 +1393,9 @@ function determineSpawnStage(team) {
     }
   });
 
-  let chanceStage1 = stage1Count * 20; // 20% pro Stufe-1-Pokémon
-  let chanceStage2 = stage2Count * 20; // 20% pro Stufe-2-Pokémon
+  let chanceStage1 = stage1Count * 20;
+  let chanceStage2 = stage2Count * 20;
 
-  // Sicherheitshalber nach oben auf 100% deckeln
   if (chanceStage1 + chanceStage2 > 100) {
     const total = chanceStage1 + chanceStage2;
     chanceStage1 = Math.round((chanceStage1 / total) * 100);
@@ -1206,11 +1405,11 @@ function determineSpawnStage(team) {
   const roll = Math.random() * 100;
 
   if (roll < chanceStage2) {
-    return 2; // Stufe 2 (Endstufe / Single-Stage)
+    return 2;
   } else if (roll < chanceStage2 + chanceStage1) {
-    return 1; // Stufe 1
+    return 1;
   } else {
-    return 0; // Stufe 0 (Basic)
+    return 0;
   }
 }
 
@@ -1222,8 +1421,6 @@ function generateWildPokemon(scanType = 'quick') {
   const playerLevel = currentSaveData.level || 1;
   const levelPercentage = Math.min(100, playerLevel);
   const team = currentSaveData.pokemonTeam || [];
-  
-  // Bestimme die Ziel-Entwicklungsstufe basierend auf dem Team (20% pro passendem Pokémon)
   const targetStage = determineSpawnStage(team);
 
   const ownedNames = new Set([
@@ -1236,7 +1433,7 @@ function generateWildPokemon(scanType = 'quick') {
   }
 
   // --- ENDGAME-PRÜFUNG: MEW & MEWTU ---
-  const catchableBaseList = POKEMON_DATABASE.filter(p => p.id < 150); 
+  const catchableBaseList = POKEMON_DATABASE.filter(p => p.id < 150);
   const hasCaughtThemAll = catchableBaseList.every(p => ownedNames.has(p.name));
 
   if (hasCaughtThemAll) {
@@ -1255,9 +1452,9 @@ function generateWildPokemon(scanType = 'quick') {
     const rollLegendary = (Math.random() * 100) < levelPercentage;
 
     if (rollLegendary) {
-      candidates = POKEMON_DATABASE.filter(p => 
-        p.isLegendary && 
-        p.id < 150 && 
+      candidates = POKEMON_DATABASE.filter(p =>
+        p.isLegendary &&
+        p.id < 150 &&
         !currentSaveData.caughtLegendaries.includes(p.name) &&
         !ownedNames.has(p.name)
       );
@@ -1268,8 +1465,7 @@ function generateWildPokemon(scanType = 'quick') {
       candidates = POKEMON_DATABASE.filter(p => {
         if (p.isLegendary) return false;
         if (p.isRare !== wantRare) return false;
-        
-        // Stufenfilter anwenden
+
         if (targetStage === 2) {
           return (p.stage === 2 || p.isSingleStage);
         } else {
@@ -1277,14 +1473,11 @@ function generateWildPokemon(scanType = 'quick') {
         }
       });
     }
-
   } else {
-    // Quick Scan / Schneller Scan: KEINE rare Pokémon, aber Entwicklungsstufen nach Team-Wahrscheinlichkeit!
     candidates = POKEMON_DATABASE.filter(p => {
       if (p.isLegendary) return false;
-      if (p.isRare) return false; // Ausschluss von Rare-Pokémon im Schnellen Scan
+      if (p.isRare) return false;
 
-      // Stufenfilter anwenden
       if (targetStage === 2) {
         return (p.stage === 2 || p.isSingleStage);
       } else {
@@ -1293,7 +1486,6 @@ function generateWildPokemon(scanType = 'quick') {
     });
   }
 
-  // Fallback, falls der gefilterte Pool für die Stufe leer ist
   if (!candidates || candidates.length === 0) {
     candidates = POKEMON_DATABASE.filter(p => !p.isLegendary && !p.isRare && p.stage === 0);
   }
@@ -1301,7 +1493,7 @@ function generateWildPokemon(scanType = 'quick') {
     candidates = POKEMON_DATABASE.filter(p => !p.isLegendary);
   }
 
-    const template = candidates[Math.floor(Math.random() * candidates.length)];
+  const template = candidates[Math.floor(Math.random() * candidates.length)];
   return createPokemonInstance(template);
 }
 
@@ -1320,9 +1512,10 @@ function createPokemonInstance(template) {
     cardUrl: template.cardUrl,
     weakness: template.weakness,
     exp: 0,
-    maxExp: 75,
+    maxExp: getRequiredExpForLevel(1),
     attack: Math.round(template.baseHp * 0.20),
-    specialAttack: Math.round(template.baseHp * 0.30)
+    specialAttack: Math.round(template.baseHp * 0.30),
+    bonusAttack: 0
   };
 }
 
@@ -1333,12 +1526,43 @@ function openScanModal() {
     cancelScan();
     return;
   }
+  updateScanBoosterUI();
   document.getElementById('modal-scan').classList.remove('hidden');
 }
 
 function closeScanModal() {
   document.getElementById('modal-scan').classList.add('hidden');
 }
+
+function isScanBoosterActive() {
+  return Date.now() < (currentSaveData?.scanBoosterUntil || 0);
+}
+
+function updateScanBoosterUI() {
+  const radarScreen = document.getElementById('screen-radar-hud');
+  if (!radarScreen) return;
+
+  let badge = document.getElementById('scan-booster-badge');
+  if (!badge) {
+    badge = document.createElement('div');
+    badge.id = 'scan-booster-badge';
+    badge.style.cssText = "position:absolute; top:72px; left:16px; background:rgba(250, 204, 21, 0.2); border:2px solid #facc15; color:#fef08a; padding:6px 12px; border-radius:20px; font-size:11px; font-weight:bold; display:none; align-items:center; gap:5px; z-index:50; box-shadow:0 4px 12px rgba(0,0,0,0.4); backdrop-filter:blur(4px); pointer-events:none;";
+    radarScreen.appendChild(badge);
+  }
+
+  const remainingMs = Math.max(0, (currentSaveData?.scanBoosterUntil || 0) - Date.now());
+  if (remainingMs > 0) {
+    const mins = Math.ceil(remainingMs / 60000);
+    badge.innerHTML = `<span>⚡</span><span>Booster ${mins}m</span>`;
+    badge.style.display = 'flex';
+  } else {
+    badge.style.display = 'none';
+  }
+}
+
+setInterval(() => {
+  if (typeof updateScanBoosterUI === 'function') updateScanBoosterUI();
+}, 30000);
 
 function startScanProcess(type) {
   closeScanModal();
@@ -1349,23 +1573,25 @@ function startScanProcess(type) {
   const ringContainer = document.getElementById('radar-ring-container');
   const statusText = document.getElementById('radar-status-text');
 
+  const boosterActive = isScanBoosterActive();
+  const powerFactor = boosterActive ? 0.5 : 1.0;
+
   triggerBtn.innerHTML = `<span aria-hidden="true">🛑</span><span>SCAN ABBRECHEN</span>`;
   ringContainer.className = "radar-rings state-scanning";
-  statusText.innerText = "Scanne Umgebung...";
+  statusText.innerText = (type === 'power' && boosterActive)
+    ? "⚡ Power-Scan (Booster aktiv)..."
+    : "Scanne Umgebung...";
 
-  // Im Heim-Bereich: Quick Scan dauert nur 10 bis 30 Sekunden | Unterwegs: 30 bis 180 Sekunden
-  let durationMs = (type === 'quick') 
+  // Im Heim-Bereich: Quick Scan 10–30 Sek. | Unterwegs: 30–180 Sek. | Power-Scan: 5–12 Min. (halbiert mit Booster)
+  let durationMs = (type === 'quick')
     ? (isWithinHomeZone() ? (Math.random() * 20 + 10) * 1000 : (Math.random() * 150 + 30) * 1000)
-    : (Math.random() * 7 + 5) * 60 * 1000;
-
+    : ((Math.random() * 7 + 5) * 60 * 1000) * powerFactor;
 
   clearTimeout(scanTimer);
   scanTimer = setTimeout(() => {
     triggerSignalDetected();
   }, durationMs);
 }
-
-
 
 function forceDevSpawn() {
   isScanning = false;
@@ -1375,8 +1601,7 @@ function forceDevSpawn() {
     currentPosition = { lat: 51.1657, lon: 10.4515 };
   }
 
-  // Spawnt in ca. 10 Metern Entfernung (9.5m bis 10.5m) in zufälliger Richtung
-  const randomDistance = 9.5 + Math.random(); 
+  const randomDistance = 9.5 + Math.random();
   const randomBearing = Math.random() * 360;
   targetPokemonCoords = calculateDestination(currentPosition.lat, currentPosition.lon, randomDistance, randomBearing);
 
@@ -1385,11 +1610,11 @@ function forceDevSpawn() {
 
 function triggerSignalDetected() {
   isScanning = false;
-  triggerVibration([300, 100, 300]); 
+  triggerVibration([300, 100, 300]);
 
   if (!targetPokemonCoords) {
     if (currentPosition) {
-      const randomDistance = 9.5 + Math.random(); 
+      const randomDistance = 9.5 + Math.random();
       const randomBearing = Math.random() * 360;
       targetPokemonCoords = calculateDestination(currentPosition.lat, currentPosition.lon, randomDistance, randomBearing);
     } else {
@@ -1407,7 +1632,7 @@ function triggerSignalDetected() {
   ringContainer.className = "radar-rings state-detected";
   statusText.innerText = "⚠️ SIGNAL IN DER NÄHE!";
   triggerBtn.innerHTML = `<span aria-hidden="true">🛑</span><span>ENTFERNEN</span>`;
-  
+
   if (scareBtn) scareBtn.classList.remove('hidden');
 
   triggerVibration([800, 200, 800, 200, 800]);
@@ -1420,14 +1645,13 @@ function triggerSignalDetected() {
 
 function scarePokemon() {
   if (!currentPosition) return;
-  const randomDistance = 9.5 + Math.random(); 
+  const randomDistance = 9.5 + Math.random();
   const randomBearing = Math.random() * 360;
   targetPokemonCoords = calculateDestination(currentPosition.lat, currentPosition.lon, randomDistance, randomBearing);
   try { playBeep(1000, 0.15); } catch(e){}
   updateBlipPosition();
 }
 
-// Blendet das Haus-Symbol im Radar ein/aus, je nachdem ob man im 25m-Heimbereich ist
 function updateHomeZoneUI() {
   const radarScreen = document.getElementById('screen-radar-hud');
   if (!radarScreen) return;
@@ -1450,6 +1674,7 @@ function updateHomeZoneUI() {
 
 function onGPSPositionUpdated() {
   updateHomeZoneUI();
+  updateScanBoosterUI();
   if (targetPokemonCoords && currentPosition) {
     updateBlipPosition();
   }
@@ -1504,7 +1729,6 @@ function updateBlipPosition() {
     blip.style.cursor = 'default';
   }
 
-  // Bei <= 3m (innerster Ring) startet der Kampf automatisch
   if (distMeters <= 3) {
     blip.classList.add('hidden');
     const scareBtn = document.getElementById('btn-scare-overlay');
@@ -1514,9 +1738,8 @@ function updateBlipPosition() {
     return;
   }
 
-  // 10m = äußerer Ring (130px Radius), 3m = innerster Ring (39px Radius)
-  const outerRingRadius = 130; 
-  const maxSearchRange = 10; 
+  const outerRingRadius = 130;
+  const maxSearchRange = 10;
   const pixelDist = Math.min(150, (distMeters / maxSearchRange) * outerRingRadius);
 
   const rad = absoluteBearing * Math.PI / 180;
@@ -1527,21 +1750,340 @@ function updateBlipPosition() {
   blip.style.top = y + "px";
 }
 
-
+/* RADAR-BEGEGNUNGEN: 70% WILD | 15% TRAINER | 10% HÄNDLER | 5% WERTE-COACH */
 function triggerRadarEncounter() {
   try {
-    // 15% Chance auf Trainerkampf, 85% auf wildes Pokémon
-    if (Math.random() < 0.15) {
-      startTrainerBattle();
-    } else {
+    const roll = Math.random() * 100;
+    if (roll < 70) {
       startBattleFromScan();
+    } else if (roll < 85) {
+      startTrainerBattle();
+    } else if (roll < 95) {
+      openMerchantEncounter();
+    } else {
+      openStatCoachEncounter();
     }
   } catch (err) {
-    console.error("Fehler beim Starten des Kampfes, erzwinge wilden Kampf:", err);
+    console.error("Fehler beim Starten der Begegnung, erzwinge wilden Kampf:", err);
     startBattleFromScan();
   }
 }
 
+/* =========================================================
+   REISENDER HÄNDLER (10% BEGEGNUNG)
+   ========================================================= */
+let currentMerchantOffer = null;
+
+function ensureEncounterModals() {
+  const host = document.getElementById('game-screen') || document.body;
+
+  if (!document.getElementById('modal-merchant')) {
+    const m = document.createElement('div');
+    m.id = 'modal-merchant';
+    m.className = 'modal-overlay hidden';
+    m.style.zIndex = '10020';
+    m.innerHTML = `
+      <div class="modal-card" style="max-width:360px; width:92%; border-color:#facc15; text-align:left;">
+        <div style="text-align:center; margin-bottom:10px;">
+          <div style="font-size:36px; line-height:1;">🎒</div>
+          <h2 style="color:#ffcb05; margin:6px 0 2px 0; font-size:19px;">Reisender Händler</h2>
+          <div style="font-size:12px; color:#cbd5e1;">Tausche Pokébälle gegen seltene Waren!</div>
+          <div id="merchant-balls-display" style="margin-top:8px; display:inline-block; background:rgba(255,203,5,0.15); border:1px solid #ffcb05; color:#ffcb05; padding:4px 12px; border-radius:999px; font-size:13px; font-weight:bold;"></div>
+        </div>
+        <div id="merchant-items-list" style="display:flex; flex-direction:column; gap:8px; margin-bottom:14px;"></div>
+        <button type="button" class="btn-primary" style="background:#475569;" onclick="closeMerchantEncounter()">Weiterziehen</button>
+      </div>
+    `;
+    host.appendChild(m);
+  }
+
+  if (!document.getElementById('modal-stat-coach')) {
+    const c = document.createElement('div');
+    c.id = 'modal-stat-coach';
+    c.className = 'modal-overlay hidden';
+    c.style.zIndex = '10020';
+    c.innerHTML = `
+      <div class="modal-card" style="max-width:360px; width:92%; border-color:#38bdf8; text-align:left;">
+        <div style="text-align:center; margin-bottom:10px;">
+          <div style="font-size:36px; line-height:1;">🏋️</div>
+          <h2 style="color:#38bdf8; margin:6px 0 2px 0; font-size:19px;">Werte-Coach</h2>
+          <div style="font-size:12px; color:#cbd5e1;">Trainiere deine Team-Pokémon gegen Pokébälle (je 100 Bälle).</div>
+          <div id="coach-balls-display" style="margin-top:8px; display:inline-block; background:rgba(56,189,248,0.15); border:1px solid #38bdf8; color:#38bdf8; padding:4px 12px; border-radius:999px; font-size:13px; font-weight:bold;"></div>
+        </div>
+        <div id="coach-team-select" style="display:flex; gap:6px; justify-content:center; flex-wrap:wrap; margin-bottom:10px;"></div>
+        <div id="coach-selected-stats" style="background:rgba(255,255,255,0.06); border-radius:10px; padding:10px; margin-bottom:10px; font-size:12px;"></div>
+        <div id="coach-upgrade-buttons" style="display:flex; flex-direction:column; gap:8px; margin-bottom:14px;"></div>
+        <button type="button" class="btn-primary" style="background:#475569;" onclick="closeStatCoachEncounter()">Training beenden</button>
+      </div>
+    `;
+    host.appendChild(c);
+  }
+}
+
+function openMerchantEncounter() {
+  resetRadarUI();
+  ensureEncounterModals();
+
+  const elements = Object.keys(ELEMENT_STONE_META);
+  const randEl = elements[Math.floor(Math.random() * elements.length)];
+  const isLarge = Math.random() < 0.5;
+  const meta = ELEMENT_STONE_META[randEl];
+
+  currentMerchantOffer = {
+    potionBought: false,
+    superPotionBought: false,
+    stoneBought: false,
+    boosterBought: false,
+    stone: {
+      element: randEl,
+      size: isLarge ? 'large' : 'small',
+      price: isLarge ? 500 : 250,
+      label: `${isLarge ? 'Großer' : 'Kleiner'} ${meta.baseName}`,
+      icon: meta.icon,
+      desc: isLarge
+        ? `Entwickelt ${meta.typeLabel}-Stufe-1 oder 2-Stufen-Basis zur Endstufe`
+        : `Entwickelt ${meta.typeLabel}-Basis (3-Stufen) auf Stufe 1`
+    }
+  };
+
+  try {
+    playBeep(587.33, 0.12);
+    setTimeout(() => playBeep(880, 0.2), 120);
+  } catch (e) {}
+
+  renderMerchantModal();
+  document.getElementById('modal-merchant').classList.remove('hidden');
+}
+
+function renderMerchantModal() {
+  if (!currentMerchantOffer) return;
+  const balls = currentSaveData.pokeballs || 0;
+  const ballsDisplay = document.getElementById('merchant-balls-display');
+  if (ballsDisplay) ballsDisplay.innerText = `🔴 Deine Pokébälle: ${balls}`;
+
+  const list = document.getElementById('merchant-items-list');
+  if (!list) return;
+
+  const st = currentMerchantOffer.stone;
+  const rows = [
+    {
+      key: 'potion',
+      title: '🧪 1× Heiltrank',
+      desc: 'Heilt +20 KP im Kampf',
+      price: 10,
+      bought: currentMerchantOffer.potionBought
+    },
+    {
+      key: 'superPotion',
+      title: '🧪 1× Supertrank',
+      desc: 'Heilt +50 KP im Kampf',
+      price: 20,
+      bought: currentMerchantOffer.superPotionBought
+    },
+    {
+      key: 'stone',
+      title: `${st.icon} 1× ${st.label}`,
+      desc: st.desc,
+      price: st.price,
+      bought: currentMerchantOffer.stoneBought
+    },
+    {
+      key: 'booster',
+      title: '⚡ 1× Radar-Booster',
+      desc: '1 Std. halbe Wartezeit im Power-Scan',
+      price: 50,
+      bought: currentMerchantOffer.boosterBought
+    }
+  ];
+
+  list.innerHTML = rows.map(r => {
+    const canAfford = balls >= r.price;
+    const btnHtml = r.bought
+      ? `<span style="font-size:11px; color:#4cd137; font-weight:bold; white-space:nowrap;">✓ Gekauft</span>`
+      : `<button type="button" class="btn-primary" style="width:auto; padding:6px 10px; font-size:11px; white-space:nowrap; opacity:${canAfford ? '1' : '0.4'};" ${canAfford ? '' : 'disabled'} onclick="buyMerchantItem('${r.key}')">${r.price} 🔴</button>`;
+
+    return `
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; background:rgba(255,255,255,0.07); padding:9px 11px; border-radius:10px;">
+        <div>
+          <div style="font-size:13px; font-weight:bold; color:#fff;">${r.title}</div>
+          <div style="font-size:11px; color:#94a3b8;">${r.desc}</div>
+        </div>
+        ${btnHtml}
+      </div>
+    `;
+  }).join('');
+}
+
+function buyMerchantItem(key) {
+  if (!currentMerchantOffer) return;
+  const balls = currentSaveData.pokeballs || 0;
+
+  if (key === 'potion') {
+    if (currentMerchantOffer.potionBought || balls < 10) return;
+    currentSaveData.pokeballs -= 10;
+    currentSaveData.potions = (currentSaveData.potions || 0) + 1;
+    currentMerchantOffer.potionBought = true;
+  } else if (key === 'superPotion') {
+    if (currentMerchantOffer.superPotionBought || balls < 20) return;
+    currentSaveData.pokeballs -= 20;
+    currentSaveData.superPotions = (currentSaveData.superPotions || 0) + 1;
+    currentMerchantOffer.superPotionBought = true;
+  } else if (key === 'stone') {
+    const st = currentMerchantOffer.stone;
+    if (currentMerchantOffer.stoneBought || balls < st.price) return;
+    currentSaveData.pokeballs -= st.price;
+    if (!Array.isArray(currentSaveData.evolutionStones)) currentSaveData.evolutionStones = [];
+    currentSaveData.evolutionStones.push({
+      id: Date.now() + Math.floor(Math.random() * 1000),
+      size: st.size,
+      element: st.element,
+      label: st.label
+    });
+    currentMerchantOffer.stoneBought = true;
+  } else if (key === 'booster') {
+    if (currentMerchantOffer.boosterBought || balls < 50) return;
+    currentSaveData.pokeballs -= 50;
+    const baseTime = Math.max(Date.now(), currentSaveData.scanBoosterUntil || 0);
+    currentSaveData.scanBoosterUntil = baseTime + (60 * 60 * 1000);
+    currentMerchantOffer.boosterBought = true;
+    updateScanBoosterUI();
+  }
+
+  try { playBeep(880, 0.15); } catch (e) {}
+  saveCurrentData();
+  loadDashboard();
+  renderMerchantModal();
+}
+
+function closeMerchantEncounter() {
+  currentMerchantOffer = null;
+  const modal = document.getElementById('modal-merchant');
+  if (modal) modal.classList.add('hidden');
+  showScreen('screen-radar-hud');
+}
+
+/* =========================================================
+   WERTE-COACH (5% BEGEGNUNG, UNBEGRENZT SOLANGE BÄLLE REICHEN)
+   ========================================================= */
+let selectedCoachTeamIndex = 0;
+
+function openStatCoachEncounter() {
+  resetRadarUI();
+  ensureEncounterModals();
+  selectedCoachTeamIndex = 0;
+
+  try {
+    playBeep(523.25, 0.12);
+    setTimeout(() => playBeep(659.25, 0.18), 120);
+  } catch (e) {}
+
+  renderStatCoachModal();
+  document.getElementById('modal-stat-coach').classList.remove('hidden');
+}
+
+function selectCoachPokemon(idx) {
+  selectedCoachTeamIndex = idx;
+  renderStatCoachModal();
+}
+
+function renderStatCoachModal() {
+  const team = currentSaveData.pokemonTeam || [];
+  if (team.length === 0) {
+    closeStatCoachEncounter();
+    return;
+  }
+  if (selectedCoachTeamIndex >= team.length) selectedCoachTeamIndex = 0;
+
+  const mon = team[selectedCoachTeamIndex];
+  const balls = currentSaveData.pokeballs || 0;
+  const canAfford = balls >= 100;
+
+  const ballsDisplay = document.getElementById('coach-balls-display');
+  if (ballsDisplay) ballsDisplay.innerText = `🔴 Deine Pokébälle: ${balls}`;
+
+  const selectBox = document.getElementById('coach-team-select');
+  if (selectBox) {
+    selectBox.innerHTML = team.map((p, idx) => {
+      const active = idx === selectedCoachTeamIndex;
+      return `
+        <button type="button" onclick="selectCoachPokemon(${idx})" style="padding:6px 10px; border-radius:10px; border:2px solid ${active ? '#38bdf8' : 'rgba(255,255,255,0.15)'}; background:${active ? 'rgba(56,189,248,0.2)' : 'rgba(255,255,255,0.05)'}; color:#fff; font-size:12px; font-weight:bold; cursor:pointer;">
+          ${p.name} (Lv.${p.level || 1})
+        </button>
+      `;
+    }).join('');
+  }
+
+  const currentAtk = mon.attack || (Math.round((mon.maxHp || 50) * 0.20) + (mon.bonusAttack || 0));
+  const currentSpc = mon.specialAttack || Math.round((mon.maxHp || 50) * 0.30);
+
+  const statsBox = document.getElementById('coach-selected-stats');
+  if (statsBox) {
+    statsBox.innerHTML = `
+      <div style="display:flex; align-items:center; gap:10px;">
+        <img src="${mon.cardUrl}" alt="${mon.name}" style="width:44px; flex-shrink:0;">
+        <div>
+          <div style="font-size:14px; font-weight:bold; color:#ffcb05;">${mon.name} <span style="font-size:11px; color:#94a3b8;">Lv. ${mon.level || 1}</span></div>
+          <div style="margin-top:4px; color:#e2e8f0;">
+            ❤️ Max-KP: <strong>${mon.maxHp}</strong> &nbsp;|&nbsp; ⚔️ Angriff: <strong>${currentAtk}</strong> &nbsp;|&nbsp; 🔥 Spezial: <strong>${currentSpc}</strong>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  const btnBox = document.getElementById('coach-upgrade-buttons');
+  if (btnBox) {
+    const upgrades = [
+      { type: 'hp',  label: '❤️ +5 Max-KP',         sub: `${mon.maxHp} ➔ ${mon.maxHp + 5}` },
+      { type: 'atk', label: '⚔️ +2 Angriff',        sub: `${currentAtk} ➔ ${currentAtk + 2}` },
+      { type: 'spc', label: '🔥 +2 Spezialangriff', sub: `${currentSpc} ➔ ${currentSpc + 2}` }
+    ];
+
+    btnBox.innerHTML = upgrades.map(u => `
+      <div style="display:flex; justify-content:space-between; align-items:center; background:rgba(255,255,255,0.07); padding:9px 11px; border-radius:10px; gap:10px;">
+        <div>
+          <div style="font-size:13px; font-weight:bold; color:#fff;">${u.label}</div>
+          <div style="font-size:11px; color:#94a3b8;">${u.sub}</div>
+        </div>
+        <button type="button" class="btn-primary" style="width:auto; padding:6px 10px; font-size:11px; white-space:nowrap; opacity:${canAfford ? '1' : '0.4'};" ${canAfford ? '' : 'disabled'} onclick="buyStatCoachUpgrade('${u.type}')">100 🔴</button>
+      </div>
+    `).join('');
+  }
+}
+
+function buyStatCoachUpgrade(statType) {
+  const team = currentSaveData.pokemonTeam || [];
+  const mon = team[selectedCoachTeamIndex];
+  if (!mon || (currentSaveData.pokeballs || 0) < 100) return;
+
+  currentSaveData.pokeballs -= 100;
+
+  if (statType === 'hp') {
+    mon.maxHp = (mon.maxHp || 50) + 5;
+    mon.hp = Math.min(mon.maxHp, (mon.hp || mon.maxHp) + 5);
+    mon.attack = Math.round(mon.maxHp * 0.20) + (mon.bonusAttack || 0);
+  } else if (statType === 'atk') {
+    mon.bonusAttack = (mon.bonusAttack || 0) + 2;
+    mon.attack = Math.round((mon.maxHp || 50) * 0.20) + mon.bonusAttack;
+  } else if (statType === 'spc') {
+    mon.specialAttack = (mon.specialAttack || Math.round((mon.maxHp || 50) * 0.30)) + 2;
+  }
+
+  try {
+    playBeep(783.99, 0.12);
+    setTimeout(() => playBeep(1046.5, 0.18), 110);
+  } catch (e) {}
+
+  saveCurrentData();
+  loadDashboard();
+  renderStatCoachModal();
+}
+
+function closeStatCoachEncounter() {
+  const modal = document.getElementById('modal-stat-coach');
+  if (modal) modal.classList.add('hidden');
+  showScreen('screen-radar-hud');
+}
 
 function cancelScan() {
   clearTimeout(scanTimer);
@@ -1558,7 +2100,6 @@ function resetRadarUI() {
   const scareBtn = document.getElementById('btn-scare-overlay');
   if (scareBtn) scareBtn.classList.add('hidden');
 }
-
 
 function openTrainingSelection() {
   closeScanModal();
@@ -1631,10 +2172,8 @@ function prepareSpawnPokemon(pokemonData, playerMaxStage, forcedLevel = null) {
   let targetLevel = 1;
 
   if (forcedLevel !== null) {
-    // Fester Wert (z.B. für Trainer-Staffelung), mindestens aber Level 1
     targetLevel = Math.max(1, forcedLevel);
   } else if (team.length > 0) {
-    // Wilde Pokémon: Zufällig zwischen schwächstem und stärkstem Team-Pokémon
     const levels = team.map(p => p.level || 1);
     const minLevel = Math.min(...levels);
     const maxLevel = Math.max(...levels);
@@ -1643,7 +2182,6 @@ function prepareSpawnPokemon(pokemonData, playerMaxStage, forcedLevel = null) {
 
   spawn.level = targetLevel;
 
-  // 2. Basis-KP auf Level 1 berechnen
   let level1Hp = spawn.baseHp || 50;
   if (spawn.isSingleStage) {
     let scaleFactor = 1.0;
@@ -1653,7 +2191,6 @@ function prepareSpawnPokemon(pokemonData, playerMaxStage, forcedLevel = null) {
     level1Hp = Math.max(10, Math.round((spawn.baseHp || 100) * scaleFactor));
   }
 
-  // 3. KP und Angriffswerte auf das Level hochrechnen
   const levelUps = targetLevel - 1;
   const hpPerLevel = spawn.isSingleStage ? 4 : 3;
 
@@ -1661,10 +2198,10 @@ function prepareSpawnPokemon(pokemonData, playerMaxStage, forcedLevel = null) {
   spawn.hp = spawn.maxHp;
   spawn.attack = Math.round(spawn.maxHp * 0.20);
   spawn.specialAttack = Math.round(level1Hp * 0.30) + levelUps;
+  spawn.bonusAttack = 0;
   spawn.maxExp = getRequiredExpForLevel(targetLevel);
   return spawn;
 }
-
 
 function ensureTrainerUIElements() {
   const battleScreen = document.getElementById('screen-battle');
@@ -1731,7 +2268,6 @@ function ensureTrainerUIElements() {
   }
 }
 
-// Prüft, ob sich der Spieler im Umkreis von 25 Metern um seinen Zuhause-Standort befindet
 function isWithinHomeZone() {
   if (!currentSaveData || !currentSaveData.homePos || !currentPosition) return false;
   const dist = calculateDistance(
@@ -1745,14 +2281,14 @@ function isWithinHomeZone() {
 function startBattleFromScan(rawPokemonData) {
   ensureTrainerUIElements();
   const team = currentSaveData.pokemonTeam || [];
-  team.forEach(p => { p.hp = p.maxHp; }); // Stellt sicher, dass alle 3 Team-Pokémon zu Kampfbeginn volle KP haben
+  team.forEach(p => { p.hp = p.maxHp; });
 
-  const playerMaxStage = team.length > 0 
+  const playerMaxStage = team.length > 0
     ? Math.max(...team.map(p => p.stage !== undefined ? p.stage : 0))
     : 0;
 
   const baseData = rawPokemonData || generateWildPokemon(currentScanType);
-  
+
   currentEnemy = prepareSpawnPokemon(baseData, playerMaxStage);
 
   playerBattlePokemon = team[0];
@@ -1775,17 +2311,15 @@ function startBattleFromScan(rawPokemonData) {
   if (banner) { banner.classList.add('hidden'); banner.style.display = 'none'; }
   const trainerHud = document.getElementById('trainer-balls-hud');
   if (trainerHud) { trainerHud.classList.add('hidden'); trainerHud.style.display = 'none'; }
-    const playerBallsHud = document.getElementById('player-balls-hud');
+  const playerBallsHud = document.getElementById('player-balls-hud');
   if (playerBallsHud) {
     playerBallsHud.classList.remove('hidden');
     playerBallsHud.style.display = 'flex';
   }
 
-
   const inHomeZone = isWithinHomeZone();
   const catchBtn = document.getElementById('battle-ready-ball');
   if (catchBtn) {
-    // Im 25m-Zuhause-Bereich bleibt der Pokéball ausgeblendet (wie beim Trainerkampf)
     if (inHomeZone) {
       catchBtn.classList.add('hidden');
     } else {
@@ -1813,20 +2347,17 @@ function startBattleFromScan(rawPokemonData) {
   }
 }
 
-
 function startTrainerBattle() {
   ensureTrainerUIElements();
 
   const team = currentSaveData.pokemonTeam || [];
-  // Alle eigenen Team-Pokémon vor Beginn des 3v3-Trainerkampfes voll heilen
   team.forEach(p => { p.hp = p.maxHp; });
 
-  const playerMaxStage = team.length > 0 
+  const playerMaxStage = team.length > 0
     ? Math.max(...team.map(p => p.stage !== undefined ? p.stage : 0))
     : 0;
 
-  // Stärkstes Level im Spieler-Team ermitteln
-  const maxPlayerLevel = team.length > 0 
+  const maxPlayerLevel = team.length > 0
     ? Math.max(...team.map(p => p.level || 1))
     : 1;
 
@@ -1852,7 +2383,6 @@ function startTrainerBattle() {
 
   const avatarUrl = `https://api.dicebear.com/9.x/adventurer/svg?seed=${encodeURIComponent(randomSeed)}&hair=${hairList}&backgroundColor=b6e3f4,c0aede,d1d4f9,ffd5dc,ffdfbf`;
 
-  // IMMER exakt 3 Pokémon mit Staffelung: 1. (-4 Lv), 2. (-2 Lv), 3. (+2 Lv)
   const levelOffsets = [-4, -2, +2];
   const nonLegendaryPool = POKEMON_DATABASE.filter(p => !p.isLegendary && (p.stage === 0 || p.isSingleStage));
   const trainerTeam = [];
@@ -1987,7 +2517,6 @@ function updateBattleUI() {
   document.getElementById('player-hp-text').innerText = `${playerBattlePokemon.hp}/${playerBattlePokemon.maxHp}`;
   document.getElementById('player-hp-bar').style.width = Math.max(0, (playerBattlePokemon.hp / playerBattlePokemon.maxHp) * 100) + "%";
 
-  // Kleine EXP-Leiste direkt unter dem Spieler-KP-Bereich einblenden/aktualisieren
   const playerHpBar = document.getElementById('player-hp-bar');
   const playerHpContainer = playerHpBar ? playerHpBar.parentElement : null;
   if (playerHpContainer && playerHpContainer.parentElement) {
@@ -2010,7 +2539,7 @@ function updateBattleUI() {
 
     const level = playerBattlePokemon.level || 1;
     const exp = playerBattlePokemon.exp || 0;
-    const maxExp = playerBattlePokemon.maxExp || (50 + (level * level * 25));
+    const maxExp = playerBattlePokemon.maxExp || getRequiredExpForLevel(level);
     const missingExp = Math.max(0, maxExp - exp);
     const expPct = Math.max(0, Math.min(100, (exp / Math.max(1, maxExp)) * 100));
 
@@ -2031,6 +2560,31 @@ function updateBattleUI() {
   if (potionsBadge) potionsBadge.innerText = currentSaveData.potions || 0;
   if (potionBtn) {
     potionBtn.style.opacity = (currentSaveData.potions || 0) > 0 ? "1" : "0.4";
+
+    let superBtn = document.getElementById('battle-super-potion-btn');
+    if (!superBtn && potionBtn.parentElement) {
+      superBtn = document.createElement('button');
+      superBtn.id = 'battle-super-potion-btn';
+      superBtn.type = 'button';
+      superBtn.className = potionBtn.className;
+      superBtn.style.cssText = "background:linear-gradient(135deg,#0284c7,#38bdf8); border:1px solid #bae6fd; color:#fff; margin-left:4px; position:relative;";
+      superBtn.onclick = useBattleSuperPotion;
+      superBtn.innerHTML = `🧪 Super <span id="battle-super-potions-badge" style="font-weight:bold;">0</span>`;
+      potionBtn.insertAdjacentElement('afterend', superBtn);
+    }
+
+    if (superBtn) {
+      const superCount = currentSaveData.superPotions || 0;
+      const superBadge = document.getElementById('battle-super-potions-badge');
+      if (superBadge) superBadge.innerText = superCount;
+      if (superCount > 0) {
+        superBtn.classList.remove('hidden');
+        superBtn.style.display = '';
+      } else {
+        superBtn.classList.add('hidden');
+        superBtn.style.display = 'none';
+      }
+    }
   }
 
   const playerCardImg = document.getElementById('player-card-img');
@@ -2053,7 +2607,6 @@ function updateBattleUI() {
     if (dodgeBtn) dodgeBtn.classList.add('hidden');
   }
 }
-
 
 function useBattlePotion() {
   if (!isPlayerTurn || isEnemyAttacking) return;
@@ -2082,6 +2635,32 @@ function useBattlePotion() {
   document.getElementById('battle-warning-box').innerText = `🧪 Heiltrank genutzt! +${healedAmount} KP für ${playerBattlePokemon.name}!`;
 }
 
+function useBattleSuperPotion() {
+  if (!isPlayerTurn || isEnemyAttacking) return;
+  if ((currentSaveData.superPotions || 0) <= 0) {
+    alert("Du hast keine Supertränke mehr im Beutel!");
+    return;
+  }
+  if (playerBattlePokemon.hp >= playerBattlePokemon.maxHp) {
+    alert(`${playerBattlePokemon.name} hat bereits volle KP!`);
+    return;
+  }
+
+  currentSaveData.superPotions--;
+  const oldHp = playerBattlePokemon.hp;
+  playerBattlePokemon.hp = Math.min(playerBattlePokemon.maxHp, playerBattlePokemon.hp + 50);
+  const healedAmount = playerBattlePokemon.hp - oldHp;
+
+  saveCurrentData();
+  updateBattleUI();
+
+  try {
+    playBeep(659.25, 0.12);
+    setTimeout(() => playBeep(987.77, 0.22), 120);
+  } catch (e) {}
+
+  document.getElementById('battle-warning-box').innerText = `🧪 Supertrank genutzt! +${healedAmount} KP für ${playerBattlePokemon.name}!`;
+}
 
 function playPunchSound() {
   const ctx = getAudioContext();
@@ -2121,10 +2700,10 @@ function playElementalSound(type) {
 function triggerElementalFX(elementType, direction = 'up') {
   const battleScreen = document.getElementById('screen-battle') || document.body;
   const rawType = elementType ? elementType.toLowerCase() : 'normal';
-  
+
   let symbol = '⭐';
   let animName = (direction === 'down') ? 'flyToPlayerElektro' : 'flyToEnemyElektro';
-  
+
   if (rawType === 'wasser' || rawType === 'schiggy') {
     symbol = '🫧'; animName = (direction === 'down') ? 'flyToPlayerWasser' : 'flyToEnemyWasser';
   } else if (rawType === 'pflanze' || rawType === 'bisasam') {
@@ -2156,6 +2735,13 @@ function triggerElementalFX(elementType, direction = 'up') {
   }
 }
 
+function getDamageEffectTag(res) {
+  if (res.multiplier === 1.4) return " • Sehr effektiv (1,4×)!";
+  if (res.multiplier === 0.7) return " • Steinhaut vs. Schwäche (0,7×)!";
+  if (res.multiplier === 0.5) return " • Steinhaut dämpft (0,5×)!";
+  return "";
+}
+
 function executePlayerAttack() {
   if (!isPlayerTurn || isEnemyAttacking || currentEnemy.hp <= 0) return;
 
@@ -2181,10 +2767,11 @@ function executePlayerAttack() {
       if (enemyImg) enemyImg.classList.remove('anim-dodge-right');
 
       triggerElementalFX(currentEnemy.type, 'down');
-      const specDmg = Math.round(currentEnemy.maxHp * 0.40);
-      playerBattlePokemon.hp = Math.max(0, playerBattlePokemon.hp - specDmg);
+      const rawCounterDmg = Math.round(currentEnemy.maxHp * 0.40);
+      const counterRes = calculateElementalDamage(currentEnemy, playerBattlePokemon, rawCounterDmg, true);
+      playerBattlePokemon.hp = Math.max(0, playerBattlePokemon.hp - counterRes.damage);
 
-      document.getElementById('battle-warning-box').innerText = `🔥 GEGNER WEICHT AUS & KONTERT! (-${specDmg} KP)`;
+      document.getElementById('battle-warning-box').innerText = `🔥 GEGNER WEICHT AUS & KONTERT! (-${counterRes.damage} KP${getDamageEffectTag(counterRes)})`;
 
       setTimeout(() => {
         isEnemyAttacking = false;
@@ -2198,15 +2785,15 @@ function executePlayerAttack() {
     }, 550);
 
   } else {
-    let dmg = Math.round(playerBattlePokemon.maxHp * 0.30);
-    if (currentEnemy.weakness === playerBattlePokemon.type) dmg = Math.round(dmg * 1.5);
+    const rawDmg = Math.round(playerBattlePokemon.maxHp * 0.30) + (playerBattlePokemon.bonusAttack || 0);
+    const atkRes = calculateElementalDamage(playerBattlePokemon, currentEnemy, rawDmg, false);
 
     setTimeout(() => {
-      currentEnemy.hp = Math.max(0, currentEnemy.hp - dmg);
+      currentEnemy.hp = Math.max(0, currentEnemy.hp - atkRes.damage);
       playerEnergy = Math.min(3, playerEnergy + 1);
       updateBattleUI();
 
-      document.getElementById('battle-warning-box').innerText = `Du greifst an! (-${dmg} KP)`;
+      document.getElementById('battle-warning-box').innerText = `Du greifst an! (-${atkRes.damage} KP${getDamageEffectTag(atkRes)})`;
       if (enemyImg) enemyImg.classList.add('anim-hit-shake');
     }, 150);
 
@@ -2236,19 +2823,19 @@ function executePlayerSpecial() {
   triggerElementalFX(playerBattlePokemon.type, 'up');
 
   setTimeout(() => {
-    let dmg = Math.round(playerBattlePokemon.maxHp * 0.50) + (playerBattlePokemon.specialAttack || 0);
-    if (currentEnemy.weakness === playerBattlePokemon.type) dmg = Math.round(dmg * 1.5);
+    const rawDmg = Math.round(playerBattlePokemon.maxHp * 0.50) + (playerBattlePokemon.specialAttack || 0);
+    const specRes = calculateElementalDamage(playerBattlePokemon, currentEnemy, rawDmg, true);
 
-    currentEnemy.hp = Math.max(0, currentEnemy.hp - dmg);
+    currentEnemy.hp = Math.max(0, currentEnemy.hp - specRes.damage);
     updateBattleUI();
 
-    document.getElementById('battle-warning-box').innerText = `🔥 SPEZIALANGRIFF HIT! (-${dmg} KP)`;
+    document.getElementById('battle-warning-box').innerText = `🔥 SPEZIALANGRIFF HIT! (-${specRes.damage} KP${getDamageEffectTag(specRes)})`;
     if (enemyImg) enemyImg.classList.add('anim-hit-shake');
 
     setTimeout(() => {
       if (enemyImg) enemyImg.classList.remove('anim-hit-shake');
       if (currentEnemy.hp <= 0) {
-         if(typeof winBattle === 'function') return winBattle();
+        if(typeof winBattle === 'function') return winBattle();
       }
       setTimeout(scheduleEnemyAttack, 800);
     }, 600);
@@ -2312,15 +2899,16 @@ function onPlayerDodgeClick() {
 function executeEnemyDamage() {
   const enemyImg = document.getElementById('enemy-card-img');
   const playerImg = document.getElementById('player-card-img');
-  
+
   if (enemyImg) enemyImg.classList.add('anim-enemy-tackle');
   playPunchSound();
 
   document.getElementById('battle-warning-box').innerText = `⚠️ ${currentEnemy.name} greift an!`;
 
   setTimeout(() => {
-    let dmg = Math.round(currentEnemy.maxHp * 0.20);
-    playerBattlePokemon.hp = Math.max(0, playerBattlePokemon.hp - dmg);
+    const rawDmg = Math.round(currentEnemy.maxHp * 0.20);
+    const enemyRes = calculateElementalDamage(currentEnemy, playerBattlePokemon, rawDmg, false);
+    playerBattlePokemon.hp = Math.max(0, playerBattlePokemon.hp - enemyRes.damage);
     updateBattleUI();
 
     if (playerImg) {
@@ -2328,7 +2916,7 @@ function executeEnemyDamage() {
       try { playBeep(200, 0.2); } catch(e){}
     }
 
-    document.getElementById('battle-warning-box').innerText = `${currentEnemy.name} trifft voll! (-${dmg} KP)`;
+    document.getElementById('battle-warning-box').innerText = `${currentEnemy.name} trifft! (-${enemyRes.damage} KP${getDamageEffectTag(enemyRes)})`;
 
     if (enemyImg) enemyImg.classList.remove('anim-enemy-tackle');
 
@@ -2365,7 +2953,7 @@ function openBattleTeamModal() {
     const div = document.createElement('div');
     div.className = "pokemon-row";
     div.style.cssText = `display:flex; align-items:center; justify-content:space-between; background:${isCurrent ? 'rgba(56,189,248,0.2)' : 'rgba(255,255,255,0.05)'}; padding:8px 12px; border-radius:10px; margin-bottom:6px; border: ${isCurrent ? '1px solid #38bdf8' : 'none'};`;
-    
+
     div.innerHTML = `
       <div style="display:flex; align-items:center; gap:10px;">
         <img src="${p.cardUrl}" alt="${p.name}" style="width:38px; height:38px; object-fit:contain;">
@@ -2421,7 +3009,7 @@ function switchBattlePokemon(newTeamIndex) {
 
     setTimeout(() => {
       if (playerImg) playerImg.classList.remove('anim-pokemon-enter');
-      
+
       setTimeout(() => {
         isEnemyAttacking = false;
         scheduleEnemyAttack();
@@ -2437,7 +3025,6 @@ function handlePokemonKnockout() {
   const mon = playerBattlePokemon;
   mon.hp = 0;
 
-  // Prüfen, ob der Spieler noch ein weiteres kampffähiges Pokémon im 3er-Team hat (egal ob Wild- oder Trainerkampf)
   if (!isTrainingMode && currentSaveData.pokemonTeam) {
     const nextAliveIndex = currentSaveData.pokemonTeam.findIndex(p => p.hp > 0);
     if (nextAliveIndex !== -1) {
@@ -2459,8 +3046,6 @@ function handlePokemonKnockout() {
     }
   }
 
-
-  // Wenn kein kampffähiges Pokémon mehr übrig ist -> Komplette Niederlage & Team wieder heilen
   const badge = document.getElementById('battle-trainer-badge');
   if (badge) { badge.classList.add('hidden'); badge.style.display = 'none'; }
 
@@ -2468,7 +3053,6 @@ function handlePokemonKnockout() {
   const lostExp = Math.floor(oldExp / 2);
   mon.exp = oldExp - lostExp;
 
-  // Gesamtes Team nach dem Kampf wieder auf 100% KP heilen
   (currentSaveData.pokemonTeam || []).forEach(p => { p.hp = p.maxHp; });
 
   let lossMsg = `-${lostExp} EXP verloren!`;
@@ -2557,7 +3141,7 @@ const CatchEngine = {
     this.active = true;
     clearTimeout(dodgeTimer);
     isDodgeWindowActive = false;
-    
+
     const ring = document.getElementById('target-ring-outer');
     if (ring) ring.classList.remove('hidden');
 
@@ -2569,7 +3153,7 @@ const CatchEngine = {
       ballEl.style.visibility = 'visible';
       this.bindEvents(ballEl);
     }
-    
+
     this.resetBall();
     this.startLoop();
   },
@@ -2581,7 +3165,7 @@ const CatchEngine = {
 
     const ring = document.getElementById('target-ring-outer');
     if (ring) ring.classList.add('hidden');
-    
+
     const ballEl = document.getElementById('catch-throw-ball');
     if (ballEl) {
       ballEl.classList.add('hidden');
@@ -2654,7 +3238,6 @@ const CatchEngine = {
               alert("Keine Pokébälle mehr im Beutel!");
               return;
             }
-            // Jeder echte Wurf verbraucht sofort 1 Pokéball!
             currentSaveData.pokeballs--;
             saveCurrentData();
             updateBattleUI();
@@ -2663,7 +3246,7 @@ const CatchEngine = {
             this.ball.vx = vx;
             this.ball.vy = vy;
             const swipeSpeed = Math.hypot(vx, vy);
-            this.ball.vz = - (swipeSpeed * 0.0018); 
+            this.ball.vz = -(swipeSpeed * 0.0018);
           } else {
             this.resetBall();
           }
@@ -2743,10 +3326,10 @@ const CatchEngine = {
     if (b.isThrown) {
       const enemyImg = document.getElementById('enemy-card-img');
       const enemyRect = enemyImg ? enemyImg.getBoundingClientRect() : { left: window.innerWidth / 2 - 60, top: 180, width: 120, height: 160 };
-      
+
       const circleCenterX = enemyRect.left + (enemyRect.width / 2);
       const circleCenterY = enemyRect.top + (enemyRect.height / 2);
-      const exactRadius = 55; 
+      const exactRadius = 55;
 
       b.x += b.vx * 0.016;
       b.y += b.vy * 0.016;
@@ -2770,7 +3353,6 @@ const CatchEngine = {
         return;
       }
 
-      // Wenn der Ball daneben geht: Fang-Modus beenden und Gegner greift an!
       if (b.z < 0.35 || b.y > window.innerHeight + 80 || b.x < -120 || b.x > window.innerWidth + 120) {
         b.isThrown = false;
         this.showFeedback("VORBEI!");
@@ -2814,7 +3396,7 @@ const CatchEngine = {
     const b = this.ball;
     ballEl.style.left = b.x + 'px';
     ballEl.style.top = b.y + 'px';
-    
+
     const scale = b.z * (b.isDragging ? 1.3 : 1.2);
     const rotation = b.isSpinning ? `rotate(${b.spinAngle}deg)` : '';
     ballEl.style.transform = `translate(-50%, -50%) scale(${scale}) ${rotation}`;
@@ -2874,7 +3456,7 @@ const CatchEngine = {
     const ballEl = document.getElementById('catch-throw-ball');
     const enemyImg = document.getElementById('enemy-card-img');
     const ring = document.getElementById('target-ring-outer');
-    
+
     if (ring) ring.classList.add('hidden');
     if (enemyImg) enemyImg.classList.add('anim-suck-in');
     try { playBeep(800, 0.2); } catch(e){}
@@ -2920,7 +3502,7 @@ const CatchEngine = {
 
           if (Math.random() <= finalChance) {
             this.playFanfareSound();
-            
+
             const stars = document.createElement('div');
             stars.className = 'catch-stars-overlay';
             stars.innerText = '✨⭐✨';
@@ -2960,12 +3542,12 @@ const CatchEngine = {
                 exp: 0,
                 maxExp: getRequiredExpForLevel(caughtLevel),
                 attack: currentEnemy.attack || Math.round(currentEnemy.maxHp * 0.20),
-                specialAttack: currentEnemy.specialAttack || Math.round(currentEnemy.maxHp * 0.30)
+                specialAttack: currentEnemy.specialAttack || Math.round(currentEnemy.maxHp * 0.30),
+                bonusAttack: 0
               };
 
               registerPokemonInPokedex(currentEnemy.name);
 
-              // Team-Maximum ist 3 Pokémon
               if (currentSaveData.pokemonTeam.length < 3) {
                 currentSaveData.pokemonTeam.push(newMon);
                 alert(`🎉 Super! Du hast ${currentEnemy.name} (Lv. ${caughtLevel}) gefangen und ins Team aufgenommen!`);
@@ -2993,8 +3575,7 @@ const CatchEngine = {
 
             setTimeout(() => {
               if (enemyImg) enemyImg.classList.remove('anim-puff-out');
-              
-              // Nach Ausbruch: Fang-Modus beenden und Gegner greift sofort an!
+
               this.stopCatchSession();
               document.getElementById('battle-warning-box').innerText = `💥 ${currentEnemy.name} ist ausgebrochen und greift sofort an!`;
               isPlayerTurn = false;
@@ -3017,8 +3598,6 @@ function attemptCatch() {
   if ((currentSaveData.pokeballs || 0) <= 0) return alert("Keine Pokébälle mehr im Beutel!");
   CatchEngine.startCatchSession();
 }
-
-
 /* =========================================================
    POKÉMON REAL-LIFE RPG - APP.JS (TEIL 4 VON 4)
    4. PROGRESSION (EXP/LEVEL-UP), EVOLUTION (+10/+20 BONI) & BACKUP
@@ -3057,7 +3636,6 @@ function winBattle() {
     }
   }
 
-  
   document.getElementById('battle-warning-box').innerText = `💥 ${currentEnemy.name} besiegt!`;
   try {
     playBeep(523.25, 0.15);
@@ -3110,7 +3688,7 @@ function winBattle() {
 
       const activeMon = playerBattlePokemon;
       const leveledUp = addPokemonExp(activeMon, earnedExp);
-      
+
       // Gesamtes 3er-Team nach dem Trainer-Duell wieder auf 100% KP heilen
       (currentSaveData.pokemonTeam || []).forEach(p => { p.hp = p.maxHp; });
 
@@ -3214,6 +3792,7 @@ function closeTrainerDefeatOverlay() {
 /* POKÉMON EXP & LEVEL-UP STAT-ZUWACHS
    - Single-Stage (ohne Evo): +4 Max-KP pro Level
    - Normale Pokémon: +3 Max-KP pro Level
+   - Werte-Coach Angriffsbonus (bonusAttack) bleibt erhalten
 */
 function addPokemonExp(pokemon, amount) {
   if (!pokemon.exp) pokemon.exp = 0;
@@ -3221,7 +3800,7 @@ function addPokemonExp(pokemon, amount) {
 
   const oldLevel = pokemon.level;
   const oldMaxHp = pokemon.maxHp || pokemon.hp;
-  const oldAttack = pokemon.attack || Math.round(oldMaxHp * 0.20);
+  const oldAttack = pokemon.attack || (Math.round(oldMaxHp * 0.20) + (pokemon.bonusAttack || 0));
   const oldSpecial = pokemon.specialAttack || Math.round(oldMaxHp * 0.30);
 
   pokemon.exp += amount;
@@ -3230,14 +3809,14 @@ function addPokemonExp(pokemon, amount) {
   while (pokemon.exp >= pokemon.maxExp) {
     pokemon.exp -= pokemon.maxExp;
     pokemon.level++;
-    
+
     pokemon.maxExp = getRequiredExpForLevel(pokemon.level);
 
     const hpGain = pokemon.isSingleStage ? 4 : 3;
     pokemon.maxHp += hpGain;
     pokemon.hp = pokemon.maxHp;
-    
-    pokemon.attack = Math.round(pokemon.maxHp * 0.20);
+
+    pokemon.attack = Math.round(pokemon.maxHp * 0.20) + (pokemon.bonusAttack || 0);
     pokemon.specialAttack = (pokemon.specialAttack || Math.round(pokemon.maxHp * 0.30)) + 1;
     didLevelUp = true;
   }
@@ -3336,6 +3915,7 @@ function triggerBackgroundEvolution(pokemon) {
       pokemon.specialAttack = (pokemon.specialAttack || 0) + 20;
       pokemon.maxHp += 10;
       pokemon.hp = pokemon.maxHp;
+      pokemon.attack = Math.round(pokemon.maxHp * 0.20) + (pokemon.bonusAttack || 0);
     } else {
       pokemon.stage = (pokemon.stage || 0) + 1;
       pokemon.specialAttack = (pokemon.specialAttack || 0) + 10;
@@ -3434,3 +4014,4 @@ if (document.readyState === 'loading') {
 } else {
   safeStartIntro();
 }
+
