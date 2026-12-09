@@ -1639,7 +1639,8 @@ function updateScanBoosterUI() {
 
 setInterval(() => {
   if (typeof updateScanBoosterUI === 'function') updateScanBoosterUI();
-}, 30000);
+  if (typeof updateHomeZoneUI === 'function') updateHomeZoneUI();
+}, 5000);
 
 function startScanProcess(type) {
   closeScanModal();
