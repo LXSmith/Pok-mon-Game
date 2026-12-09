@@ -3725,26 +3725,37 @@ let pendingTrainerRewardData = null;
 let pendingLevelUpQueue = [];
 let pendingEvoQueue = [];
 
-/* EXP gleichmäßig auf alle Team-Pokémon verteilen, die mindestens 1× angegriffen haben */
-function distributeBattleExp(totalExp) {
+/* EXP des soeben besiegten Gegners nur an noch lebende Beteiligte (hp > 0) vergeben */
+function recordCurrentEnemyExp(enemyExp, expMap) {
   const team = currentSaveData.pokemonTeam || [];
-  let participants = [];
+  let eligible = [];
 
   if (typeof battleParticipants !== 'undefined' && battleParticipants.size > 0) {
-    participants = team.filter(p => battleParticipants.has(p));
+    eligible = team.filter(p => battleParticipants.has(p) && (p.hp || 0) > 0);
   }
-  if (participants.length === 0 && playerBattlePokemon) {
-    participants = [playerBattlePokemon];
+  if (eligible.length === 0 && playerBattlePokemon && (playerBattlePokemon.hp || 0) > 0) {
+    eligible = [playerBattlePokemon];
   }
+  if (eligible.length === 0) return { share: 0, count: 0 };
 
-  const share = Math.max(1, Math.round(totalExp / Math.max(1, participants.length)));
+  const share = Math.max(1, Math.round(enemyExp / eligible.length));
+  eligible.forEach(mon => {
+    expMap.set(mon, (expMap.get(mon) || 0) + share);
+  });
 
+  return { share: share, count: eligible.length };
+}
+
+/* Gesammelte EXP am Kampfende auszahlen & Level-Up-/Evo-Queues füllen */
+function applyExpMapToTeam(expMap) {
   pendingLevelUpQueue = [];
   pendingEvoQueue = [];
+  const breakdown = [];
 
-  participants.forEach(mon => {
+  expMap.forEach((amount, mon) => {
+    if (!mon || amount <= 0) return;
     pendingLevelUpData = null;
-    const didLevel = addPokemonExp(mon, share);
+    const didLevel = addPokemonExp(mon, amount);
     if (didLevel && pendingLevelUpData) {
       pendingLevelUpQueue.push(pendingLevelUpData);
     }
@@ -3755,13 +3766,10 @@ function distributeBattleExp(totalExp) {
     ) {
       pendingEvoQueue.push(mon);
     }
+    breakdown.push({ name: mon.name, exp: amount });
   });
 
-  return {
-    share: share,
-    count: participants.length,
-    totalExp: totalExp
-  };
+  return breakdown;
 }
 
 function winBattle() {
@@ -3769,14 +3777,18 @@ function winBattle() {
   isDodgeWindowActive = false;
   CatchEngine.stopCatchSession();
 
-  // Falls 3v3-Trainerkampf: +50% EXP (75% der Gegner-Max-KP) sammeln & nächstes Trainer-Pokémon greift sofort an!
+  // Falls 3v3-Trainerkampf: EXP für diesen Gegner sofort nach aktuellem HP-Stand verbuchen
   if (isTrainerBattle && currentTrainer) {
+    if (!currentTrainer.expMap) currentTrainer.expMap = new Map();
     const monExp = Math.round(currentEnemy.maxHp * 0.75);
     currentTrainer.totalExp += monExp;
+    recordCurrentEnemyExp(monExp, currentTrainer.expMap);
 
     if (currentTrainer.currentIndex + 1 < currentTrainer.team.length) {
       currentTrainer.currentIndex++;
       const nextMon = currentTrainer.team[currentTrainer.currentIndex];
+      if (typeof battleParticipants !== 'undefined') battleParticipants.clear();
+
       document.getElementById('battle-warning-box').innerText = `💥 ${currentEnemy.name} besiegt! ${currentTrainer.name} schickt ${nextMon.name} (Lv. ${nextMon.level || 1})!`;
       try { playBeep(523.25, 0.15); } catch (e) {}
 
@@ -3841,6 +3853,7 @@ function winBattle() {
       const trainerName = currentTrainer.name;
       const trainerAvatar = currentTrainer.avatarUrl;
       const earnedExp = currentTrainer.totalExp;
+      const expMap = currentTrainer.expMap || new Map();
 
       addTrainerExp(earnedExp);
 
@@ -3858,7 +3871,7 @@ function winBattle() {
         rewardText = "🍬 +1 Sonderbonbon erhalten!";
       }
 
-      const dist = distributeBattleExp(earnedExp);
+      const breakdown = applyExpMapToTeam(expMap);
 
       // Gesamtes 3er-Team nach dem Trainer-Duell wieder auf 100% KP heilen
       (currentSaveData.pokemonTeam || []).forEach(p => { p.hp = p.maxHp; });
@@ -3869,8 +3882,7 @@ function winBattle() {
 
       pendingTrainerRewardData = {
         earnedExp: earnedExp,
-        shareExp: dist.share,
-        participantCount: dist.count,
+        breakdown: breakdown,
         rewardText: rewardText
       };
 
@@ -3914,7 +3926,10 @@ function winBattle() {
       addTrainerExp(earnedExp);
       currentSaveData.pokeballs += 2;
 
-      const dist = distributeBattleExp(earnedExp);
+      const wildExpMap = new Map();
+      const dist = recordCurrentEnemyExp(earnedExp, wildExpMap);
+      applyExpMapToTeam(wildExpMap);
+
       (currentSaveData.pokemonTeam || []).forEach(p => { p.hp = p.maxHp; });
       saveCurrentData();
 
@@ -3938,16 +3953,20 @@ function closeTrainerDefeatOverlay() {
   const data = pendingTrainerRewardData;
   pendingTrainerRewardData = null;
 
-  document.getElementById('victory-exp-text').innerText = (data.participantCount > 1)
-    ? `+${data.shareExp} EXP pro Pokémon (${data.participantCount}× geteilt, +50% Trainer-Bonus!)`
-    : `+${data.earnedExp} EXP (+50% Trainer-Bonus!)`;
+  if (data.breakdown && data.breakdown.length > 1) {
+    const summary = data.breakdown.map(b => `${b.name} +${b.exp}`).join(' • ');
+    document.getElementById('victory-exp-text').innerText = `${summary} EXP (+50% Trainer-Bonus!)`;
+  } else if (data.breakdown && data.breakdown.length === 1) {
+    document.getElementById('victory-exp-text').innerText = `+${data.breakdown[0].exp} EXP (+50% Trainer-Bonus!)`;
+  } else {
+    document.getElementById('victory-exp-text').innerText = `+${data.earnedExp} EXP (+50% Trainer-Bonus!)`;
+  }
   document.getElementById('victory-item-text').innerText = data.rewardText;
 
   window._pendingLevelUpInfo = null;
   window._launchEvolutionAfterVictory = false;
   document.getElementById('victory-screen').classList.remove('hidden');
 }
-
 /* POKÉMON EXP & LEVEL-UP STAT-ZUWACHS
    - Single-Stage (ohne Evo): +4 Max-KP pro Level
    - Normale Pokémon: +3 Max-KP pro Level
