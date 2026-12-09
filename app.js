@@ -1453,7 +1453,8 @@ function determineSpawnStage(team) {
 
 function generateWildPokemon(scanType = 'quick') {
   const playerLevel = currentSaveData.level || 1;
-  const levelPercentage = Math.min(100, playerLevel);
+  const rareChanceQuick = Math.min(100, playerLevel);          // Trainer-Level × 1 %
+  const legendaryChancePower = Math.min(100, playerLevel / 2); // Trainer-Level : 2 %
   const team = currentSaveData.pokemonTeam || [];
   const targetStage = determineSpawnStage(team);
 
@@ -1483,7 +1484,8 @@ function generateWildPokemon(scanType = 'quick') {
   let candidates = [];
 
   if (scanType === 'power') {
-    const rollLegendary = (Math.random() * 100) < levelPercentage;
+    // 1. Legendär-Wurf (Arktos, Zapdos, Lavados – je nur 1×): Trainer-Level : 2 %
+    const rollLegendary = (Math.random() * 100) < legendaryChancePower;
 
     if (rollLegendary) {
       candidates = POKEMON_DATABASE.filter(p =>
@@ -1494,11 +1496,11 @@ function generateWildPokemon(scanType = 'quick') {
       );
     }
 
+    // 2. Sonst im Power-Scan garantiert ein normales Rare-Pokémon (100 % Rare)
     if (!candidates || candidates.length === 0) {
-      const wantRare = (Math.random() * 100) < (levelPercentage * 2);
       candidates = POKEMON_DATABASE.filter(p => {
         if (p.isLegendary) return false;
-        if (p.isRare !== wantRare) return false;
+        if (!p.isRare) return false;
 
         if (targetStage === 2) {
           return (p.stage === 2 || p.isSingleStage);
@@ -1507,10 +1509,18 @@ function generateWildPokemon(scanType = 'quick') {
         }
       });
     }
+
+    // Sicherheits-Fallback im Power-Scan: bleibt garantiert Rare
+    if (!candidates || candidates.length === 0) {
+      candidates = POKEMON_DATABASE.filter(p => !p.isLegendary && p.isRare);
+    }
   } else {
+    // Schneller Scan: Normale Rare-Pokémon mit Trainer-Level × 1 % (keine Legendären)
+    const wantRare = (Math.random() * 100) < rareChanceQuick;
+
     candidates = POKEMON_DATABASE.filter(p => {
       if (p.isLegendary) return false;
-      if (p.isRare) return false;
+      if (p.isRare !== wantRare) return false;
 
       if (targetStage === 2) {
         return (p.stage === 2 || p.isSingleStage);
