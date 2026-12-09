@@ -1726,9 +1726,160 @@ function updateHomeZoneUI() {
   }
 }
 
+/* =========================================================
+   LATENTE RADAR-HINTERGRUNDKARTE (CARTODB DARK NO-LABELS)
+   - Zoom 18: Straßen, Wege & Gebäude im Pokémon-GO-Stil ohne Text-Labels
+   - Kompass-Drehung automatisch synchron mit #radar-ring-container
+   - Im Fahrmodus (>15 km/h) gedrosselt auf 1 Update alle 2,5 Sek.
+   ========================================================= */
+const RADAR_MAP_ZOOM = 18;
+const RADAR_MAP_OPACITY = 0.45;
+const RADAR_MAP_DRIVING_THROTTLE_MS = 2500;
+const RADAR_MAP_WALK_THROTTLE_MS = 800;
+
+function ensureRadarBgMapContainer() {
+  const ringContainer = document.getElementById('radar-ring-container');
+  const radarScreen = document.getElementById('screen-radar-hud');
+  if (!ringContainer || !radarScreen) return null;
+
+  if (!document.getElementById('radar-bg-map-styles')) {
+    const style = document.createElement('style');
+    style.id = 'radar-bg-map-styles';
+    style.textContent = `
+      #radar-bg-map-wrap .leaflet-container {
+        background: transparent !important;
+      }
+      #radar-bg-map-wrap .leaflet-tile-pane {
+        filter: brightness(1.65) contrast(1.25);
+      }
+    `;
+    document.head.appendChild(style);
+  }
+
+  let wrap = document.getElementById('radar-bg-map-wrap');
+  if (!wrap) {
+    wrap = document.createElement('div');
+    wrap.id = 'radar-bg-map-wrap';
+    wrap.style.cssText = `
+      position: absolute;
+      inset: 0;
+      border-radius: 50%;
+      overflow: hidden;
+      pointer-events: none;
+      z-index: 0;
+      opacity: ${RADAR_MAP_OPACITY};
+      isolation: isolate;
+      -webkit-mask-image: radial-gradient(circle, rgba(0,0,0,1) 50%, rgba(0,0,0,0) 95%);
+      mask-image: radial-gradient(circle, rgba(0,0,0,1) 50%, rgba(0,0,0,0) 95%);
+    `;
+    // 130 % Größe verhindert leere Kachel-Ecken beim Drehen mit dem Kompass
+    wrap.innerHTML = `<div id="radar-bg-map" style="position:absolute; top:-15%; left:-15%; width:130%; height:130%; pointer-events:none;"></div>`;
+    ringContainer.insertBefore(wrap, ringContainer.firstChild);
+  }
+
+  if (!document.getElementById('radar-bg-map-credit')) {
+    const credit = document.createElement('div');
+    credit.id = 'radar-bg-map-credit';
+    credit.style.cssText = "position:absolute; bottom:6px; right:10px; font-size:9px; color:rgba(203,213,225,0.4); pointer-events:none; z-index:40;";
+    credit.innerText = "© OpenStreetMap · CARTO";
+    radarScreen.appendChild(credit);
+  }
+
+  return document.getElementById('radar-bg-map');
+}
+
+function initOrRefreshRadarBgMap() {
+  if (typeof L === 'undefined') return;
+  const mapEl = ensureRadarBgMapContainer();
+  if (!mapEl) return;
+
+  const fallbackCenter = currentPosition
+    || (currentSaveData && currentSaveData.homePos)
+    || { lat: 51.1657, lon: 10.4515 };
+
+  if (!radarBgMap) {
+    radarBgMap = L.map(mapEl, {
+      center: [fallbackCenter.lat, fallbackCenter.lon],
+      zoom: RADAR_MAP_ZOOM,
+      zoomControl: false,
+      attributionControl: false,
+      dragging: false,
+      touchZoom: false,
+      scrollWheelZoom: false,
+      doubleClickZoom: false,
+      boxZoom: false,
+      keyboard: false,
+      tap: false,
+      fadeAnimation: false,
+      zoomAnimation: false
+    });
+
+    L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_nolabels/{z}/{x}/{y}{r}.png', {
+      subdomains: 'abcd',
+      maxZoom: 20,
+      maxNativeZoom: 19
+    }).addTo(radarBgMap);
+
+    lastRadarMapCoords = { ...fallbackCenter };
+    lastRadarMapUpdate = Date.now();
+  }
+
+  setTimeout(() => {
+    if (radarBgMap) {
+      radarBgMap.invalidateSize(false);
+      updateRadarBgMap(true);
+    }
+  }, 150);
+}
+
+function updateRadarBgMap(force = false) {
+  if (typeof L === 'undefined') return;
+
+  const radarScreen = document.getElementById('screen-radar-hud');
+  if (!radarScreen || radarScreen.classList.contains('hidden')) return;
+
+  const coords = currentPosition || (currentSaveData && currentSaveData.homePos);
+  if (!coords) return;
+
+  if (!radarBgMap) {
+    initOrRefreshRadarBgMap();
+    return;
+  }
+
+  const now = Date.now();
+  const driving = (typeof isDrivingMode === 'function') && isDrivingMode();
+  const throttleMs = driving ? RADAR_MAP_DRIVING_THROTTLE_MS : RADAR_MAP_WALK_THROTTLE_MS;
+  const minMoveMeters = driving ? 5 : 1.5;
+
+  if (!force) {
+    if ((now - lastRadarMapUpdate) < throttleMs) return;
+    if (lastRadarMapCoords) {
+      const moved = calculateDistance(lastRadarMapCoords.lat, lastRadarMapCoords.lon, coords.lat, coords.lon);
+      if (moved < minMoveMeters) return;
+    }
+  }
+
+  lastRadarMapUpdate = now;
+  lastRadarMapCoords = { lat: coords.lat, lon: coords.lon };
+  radarBgMap.setView([coords.lat, coords.lon], RADAR_MAP_ZOOM, { animate: false });
+}
+
 function onGPSPositionUpdated() {
   updateHomeZoneUI();
   updateScanBoosterUI();
+  updateRadarBgMap();
+
+  const ringContainer = document.getElementById('radar-ring-container');
+  if (ringContainer && !isNaN(currentHeading)) {
+    ringContainer.style.transform = `rotate(${-currentHeading}deg)`;
+  }
+
+  // Pokéball sofort sperren, falls während eines laufenden Wildkampfs losgefahren wird
+  if (isDrivingMode()) {
+    const catchBtn = document.getElementById('battle-ready-ball');
+    if (catchBtn) catchBtn.classList.add('hidden');
+  }
+
   if (targetPokemonCoords && currentPosition) {
     updateBlipPosition();
   }
