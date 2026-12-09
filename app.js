@@ -1794,9 +1794,17 @@ function updateBlipPosition() {
   blip.style.top = y + "px";
 }
 
-/* RADAR-BEGEGNUNGEN: 70% WILD | 15% TRAINER | 10% HÄNDLER | 5% WERTE-COACH */
+/* RADAR-BEGEGNUNGEN:
+   - Power-Scan: 100% Wildes Pokémon (garantiert Rare oder Legendär)
+   - Schneller Scan: 70% Wild | 15% Trainer | 10% Händler | 5% Werte-Coach
+*/
 function triggerRadarEncounter() {
   try {
+    if (currentScanType === 'power') {
+      startBattleFromScan();
+      return;
+    }
+
     const roll = Math.random() * 100;
     if (roll < 70) {
       startBattleFromScan();
