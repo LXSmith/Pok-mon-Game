@@ -3166,7 +3166,6 @@ function onPlayerDodgeClick() {
   if (dodgedSpecial) {
     resetEnemySpecialState();
   } else {
-    enemyEnergy++;
     pendingEnemyAttackIsSpecial = false;
   }
 
