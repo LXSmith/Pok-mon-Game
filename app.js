@@ -1730,6 +1730,10 @@ function scarePokemon() {
   updateBlipPosition();
 }
 
+function isDrivingMode() {
+  return currentSpeedKmh > 15 || Date.now() < drivingModeUntil;
+}
+
 function updateHomeZoneUI() {
   const radarScreen = document.getElementById('screen-radar-hud');
   if (!radarScreen) return;
@@ -1739,11 +1743,20 @@ function updateHomeZoneUI() {
     badge = document.createElement('div');
     badge.id = 'home-zone-badge';
     badge.style.cssText = "position:absolute; top:72px; right:16px; background:rgba(16, 185, 129, 0.2); border:2px solid #10b981; color:#ecfdf5; padding:6px 12px; border-radius:20px; font-size:12px; font-weight:bold; display:none; align-items:center; gap:6px; z-index:50; box-shadow:0 4px 12px rgba(0,0,0,0.4); backdrop-filter:blur(4px); pointer-events:none;";
-    badge.innerHTML = `<span style="font-size:16px;">🏠</span><span>Zuhause</span>`;
     radarScreen.appendChild(badge);
   }
 
-  if (typeof isWithinHomeZone === 'function' && isWithinHomeZone()) {
+  if (isDrivingMode()) {
+    badge.style.background = "rgba(245, 158, 11, 0.22)";
+    badge.style.borderColor = "#f59e0b";
+    badge.style.color = "#fef3c7";
+    badge.innerHTML = `<span style="font-size:16px;">🚗</span><span>Fahrmodus</span>`;
+    badge.style.display = 'flex';
+  } else if (typeof isWithinHomeZone === 'function' && isWithinHomeZone()) {
+    badge.style.background = "rgba(16, 185, 129, 0.2)";
+    badge.style.borderColor = "#10b981";
+    badge.style.color = "#ecfdf5";
+    badge.innerHTML = `<span style="font-size:16px;">🏠</span><span>Zuhause</span>`;
     badge.style.display = 'flex';
   } else {
     badge.style.display = 'none';
@@ -1926,13 +1939,16 @@ function updateBlipPosition() {
   );
 
   const inHomeZone = (typeof isWithinHomeZone === 'function' && isWithinHomeZone());
+  const inDrivingMode = isDrivingMode();
 
-  if (inHomeZone) {
-    document.getElementById('radar-status-text').innerText = `🏠 Zuhause (~${Math.round(distMeters)}m) – Tippe auf den Punkt!`;
+  if (inDrivingMode || inHomeZone) {
+    document.getElementById('radar-status-text').innerText = inDrivingMode
+      ? `🚗 Fahrmodus – Tippe auf den Punkt!`
+      : `🏠 Zuhause (~${Math.round(distMeters)}m) – Tippe auf den Punkt!`;
     blip.style.pointerEvents = 'auto';
     blip.style.cursor = 'pointer';
 
-    const startHomeEncounter = (e) => {
+    const startTapEncounter = (e) => {
       if (e) {
         e.preventDefault();
         e.stopPropagation();
@@ -1948,8 +1964,8 @@ function updateBlipPosition() {
       triggerRadarEncounter();
     };
 
-    blip.onclick = startHomeEncounter;
-    blip.ontouchstart = startHomeEncounter;
+    blip.onclick = startTapEncounter;
+    blip.ontouchstart = startTapEncounter;
   } else {
     document.getElementById('radar-status-text').innerText = `Entfernung: ~${Math.round(distMeters)}m`;
     blip.onclick = null;
@@ -1969,7 +1985,8 @@ function updateBlipPosition() {
 
   const outerRingRadius = 130;
   const maxSearchRange = 10;
-  const pixelDist = Math.min(150, (distMeters / maxSearchRange) * outerRingRadius);
+  const maxPixelRadius = inDrivingMode ? 110 : 150;
+  const pixelDist = Math.min(maxPixelRadius, (distMeters / maxSearchRange) * outerRingRadius);
 
   const rad = absoluteBearing * Math.PI / 180;
   const x = 165 + pixelDist * Math.sin(rad);
