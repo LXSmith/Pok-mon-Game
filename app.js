@@ -1851,7 +1851,7 @@ function initOrRefreshRadarBgMap() {
       zoomAnimation: false
     });
 
-    L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_nolabels/{z}/{x}/{y}{r}.png', {
+    L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_nolabels/{z}/{x}/{y}{r}.png?key=cb1_5nq8_1_a6bbbebebc2e760af30cdda2', {
       subdomains: 'abcd',
       maxZoom: 20,
       maxNativeZoom: 19
