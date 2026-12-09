@@ -463,9 +463,15 @@ let currentPosition = null;
 let targetPokemonCoords = null;
 let watchPositionId = null;
 let currentHeading = 0;
+let currentSpeedKmh = 0;
+let drivingModeUntil = 0;
+let lastSpeedFix = null;
 let homeMap = null;
 let homeMarker = null;
 let tempHomeCoords = null;
+let radarBgMap = null;
+let lastRadarMapUpdate = 0;
+let lastRadarMapCoords = null;
 
 /* GEO & MAP LOGIK */
 function calculateDistance(lat1, lon1, lat2, lon2) {
@@ -899,6 +905,10 @@ function showScreen(screenId) {
 
   const target = document.getElementById(screenId);
   if (target) target.classList.remove('hidden');
+
+  if (screenId === 'screen-radar-hud' && typeof initOrRefreshRadarBgMap === 'function') {
+    initOrRefreshRadarBgMap();
+  }
 }
 
 function chooseStarter(type, element) {
