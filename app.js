@@ -2578,10 +2578,11 @@ function startBattleFromScan(rawPokemonData) {
     playerBallsHud.style.display = 'flex';
   }
 
-  const inHomeZone = isWithinHomeZone();
+    const inHomeZone = isWithinHomeZone();
+  const inDrivingMode = isDrivingMode();
   const catchBtn = document.getElementById('battle-ready-ball');
   if (catchBtn) {
-    if (inHomeZone) {
+    if (inHomeZone || inDrivingMode) {
       catchBtn.classList.add('hidden');
     } else {
       catchBtn.classList.remove('hidden');
@@ -2600,7 +2601,9 @@ function startBattleFromScan(rawPokemonData) {
 
   const warnBox = document.getElementById('battle-warning-box');
   if (warnBox) {
-    if (inHomeZone) {
+    if (inDrivingMode) {
+      warnBox.innerText = `🚗 Fahrmodus (>15 km/h): Wildes ${currentEnemy.name} (KP: ${currentEnemy.maxHp}) – nur Kampf möglich!`;
+    } else if (inHomeZone) {
       warnBox.innerText = `🏠 Zuhause-Zone (≤25m): Wildes ${currentEnemy.name} (KP: ${currentEnemy.maxHp}) – nur Kampf möglich!`;
     } else {
       warnBox.innerText = `Ein wildes ${currentEnemy.name} (KP: ${currentEnemy.maxHp}) greift an!`;
@@ -3932,7 +3935,7 @@ const CatchEngine = {
 };
 
 function attemptCatch() {
-  if (isTrainingMode || isTrainerBattle || isWithinHomeZone()) return;
+  if (isTrainingMode || isTrainerBattle || isWithinHomeZone() || isDrivingMode()) return;
   if ((currentSaveData.pokeballs || 0) <= 0) return alert("Keine Pokébälle mehr im Beutel!");
   CatchEngine.startCatchSession();
 }
