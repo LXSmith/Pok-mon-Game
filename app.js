@@ -508,7 +508,30 @@ function initGPSLiveTracking() {
   if ("geolocation" in navigator) {
     watchPositionId = navigator.geolocation.watchPosition(
       (pos) => {
-        currentPosition = { lat: pos.coords.latitude, lon: pos.coords.longitude };
+        const now = Date.now();
+        const newPos = { lat: pos.coords.latitude, lon: pos.coords.longitude };
+        let speedKmh = 0;
+
+        if (pos.coords.speed !== null && !isNaN(pos.coords.speed) && pos.coords.speed >= 0) {
+          speedKmh = pos.coords.speed * 3.6;
+        } else if (lastSpeedFix) {
+          const dtSec = (now - lastSpeedFix.time) / 1000;
+          if (dtSec >= 1) {
+            const movedMeters = calculateDistance(lastSpeedFix.lat, lastSpeedFix.lon, newPos.lat, newPos.lon);
+            const calcKmh = (movedMeters / dtSec) * 3.6;
+            if (calcKmh < 250) {
+              speedKmh = calcKmh;
+            }
+          }
+        }
+
+        lastSpeedFix = { lat: newPos.lat, lon: newPos.lon, time: now };
+        currentSpeedKmh = speedKmh;
+        if (speedKmh > 15) {
+          drivingModeUntil = now + 15000; // 15 Sek. Nachlauf gegen Ampel-/GPS-Flackern
+        }
+
+        currentPosition = newPos;
         if (pos.coords.heading !== null && !isNaN(pos.coords.heading)) {
           currentHeading = pos.coords.heading;
         }
