@@ -1419,7 +1419,7 @@ let pendingEnemyAttackIsSpecial = false;
 
 function resetEnemySpecialState() {
   enemyEnergy = 0;
-  enemySpecialThreshold = Math.floor(Math.random() * 4) + 3; // 3 bis 6 Runden/Energiepunkte
+  enemySpecialThreshold = Math.floor(Math.random() * 4) + 3; // 3 bis 6 Energiepunkte (4. bis 7. Angriff)
   pendingEnemyAttackIsSpecial = false;
 }
 
@@ -1439,6 +1439,34 @@ function getMatchupArrowHtml(myMon, enemyMon) {
     return `<span title="Schwach gegen ${enemyMon.name}" style="display:inline-flex; align-items:center; vertical-align:middle; margin-left:5px;"><svg width="14" height="14" viewBox="0 0 24 24" fill="#ef4444" aria-label="Nachteil"><path d="M12 21l-8-9h5V3h6v9h5l-8 9z"/></svg></span>`;
   }
   return "";
+}
+
+/* TEAM-HILFSFUNKTIONEN (HÖCHSTE STUFE & ZWEITSTÄRKSTES LEVEL) */
+function getPlayerMaxStage(team) {
+  if (!team || team.length === 0) return 0;
+  return Math.max(...team.map(p => (p.isSingleStage ? 2 : (p.stage || 0))));
+}
+
+function getSecondStrongestLevel(team) {
+  if (!team || team.length === 0) return 1;
+  const sorted = team.map(p => p.level || 1).sort((a, b) => b - a);
+  return sorted.length >= 2 ? sorted[1] : sorted[0];
+}
+
+function pickTrainerPokemonTemplate(targetStage) {
+  let candidates = POKEMON_DATABASE.filter(p => {
+    if (p.isLegendary) return false;
+    if (targetStage === 2) {
+      return p.stage === 2 || p.isSingleStage;
+    }
+    return p.stage === targetStage && !p.isSingleStage;
+  });
+
+  if (candidates.length === 0) {
+    candidates = POKEMON_DATABASE.filter(p => !p.isLegendary && (p.stage === 0 || p.isSingleStage));
+  }
+
+  return candidates[Math.floor(Math.random() * candidates.length)];
 }
 
 /* DYNAMISCHE SPAWN-WAHRSCHEINLICHKEIT NACH TEAM-ZUSAMMENSETZUNG
@@ -2423,7 +2451,7 @@ function startTrainingMatch(partnerMon) {
   document.getElementById('battle-warning-box').innerText = `🏋️ Trainingskampf: ${playerBattlePokemon.name} vs ${currentEnemy.name}!`;
 }
 
-// --- SPAWN SKALIERUNG (Wild = Min-Max Zufall | Trainer = Festes Level) ---
+// --- SPAWN SKALIERUNG (Wild = Top-2 bis Stärkstes +2 | Trainer/Belohnung = Festes Level) ---
 function prepareSpawnPokemon(pokemonData, playerMaxStage, forcedLevel = null) {
   let spawn = { ...pokemonData };
 
@@ -2433,10 +2461,11 @@ function prepareSpawnPokemon(pokemonData, playerMaxStage, forcedLevel = null) {
   if (forcedLevel !== null) {
     targetLevel = Math.max(1, forcedLevel);
   } else if (team.length > 0) {
-    const levels = team.map(p => p.level || 1);
-    const minLevel = Math.min(...levels);
-    const maxLevel = Math.max(...levels);
-    targetLevel = Math.floor(Math.random() * (maxLevel - minLevel + 1)) + minLevel;
+    const sortedLevels = team.map(p => p.level || 1).sort((a, b) => b - a);
+    const maxLevel = sortedLevels[0];
+    const minLevel = sortedLevels.length >= 2 ? sortedLevels[1] : maxLevel;
+    const upperLevel = maxLevel + 2;
+    targetLevel = Math.floor(Math.random() * (upperLevel - minLevel + 1)) + minLevel;
   }
 
   spawn.level = targetLevel;
@@ -2536,16 +2565,13 @@ function isWithinHomeZone() {
   return dist <= 25;
 }
 
-/* KAMPFSYSTEM LOGIK (3v3 TRAINER-MODUS & WILD-MODUS) */
+/* KAMPFSYSTEM LOGIK (3v3 TRAINER, 1v1 BOSS-TRAINER & WILD-MODUS) */
 function startBattleFromScan(rawPokemonData) {
   ensureTrainerUIElements();
   const team = currentSaveData.pokemonTeam || [];
   team.forEach(p => { p.hp = p.maxHp; });
 
-  const playerMaxStage = team.length > 0
-    ? Math.max(...team.map(p => p.stage !== undefined ? p.stage : 0))
-    : 0;
-
+  const playerMaxStage = getPlayerMaxStage(team);
   const baseData = rawPokemonData || generateWildPokemon(currentScanType);
 
   currentEnemy = prepareSpawnPokemon(baseData, playerMaxStage);
@@ -2578,7 +2604,7 @@ function startBattleFromScan(rawPokemonData) {
     playerBallsHud.style.display = 'flex';
   }
 
-    const inHomeZone = isWithinHomeZone();
+  const inHomeZone = isWithinHomeZone();
   const inDrivingMode = isDrivingMode();
   const catchBtn = document.getElementById('battle-ready-ball');
   if (catchBtn) {
@@ -2617,28 +2643,29 @@ function startTrainerBattle() {
   const team = currentSaveData.pokemonTeam || [];
   team.forEach(p => { p.hp = p.maxHp; });
 
-  const playerMaxStage = team.length > 0
-    ? Math.max(...team.map(p => p.stage !== undefined ? p.stage : 0))
-    : 0;
-
+  const playerMaxStage = getPlayerMaxStage(team);
   const maxPlayerLevel = team.length > 0
     ? Math.max(...team.map(p => p.level || 1))
     : 1;
 
+  const isBossTrainer = Math.random() < 0.30; // 30 % Boss-Trainer (1 Ass-Pokémon, +5 Level)
+
   const trainerPool = [
-    { name: "Viktor", gender: "m", title: "Pokémon Trainer" },
-    { name: "Benny",  gender: "m", title: "Pokémon Trainer" },
-    { name: "Hannes", gender: "m", title: "Pokémon Trainer" },
-    { name: "Ken",    gender: "m", title: "Pokémon Trainer" },
-    { name: "Gideon", gender: "m", title: "Pokémon Trainer" },
-    { name: "Maja",   gender: "f", title: "Pokémon Trainerin" },
-    { name: "Fiona",  gender: "f", title: "Pokémon Trainerin" },
-    { name: "Sarah",  gender: "f", title: "Pokémon Trainerin" },
-    { name: "Laura",  gender: "f", title: "Pokémon Trainerin" }
+    { name: "Viktor", gender: "m", title: "Pokémon Trainer", bossTitle: "Ass-Trainer" },
+    { name: "Benny",  gender: "m", title: "Pokémon Trainer", bossTitle: "Ass-Trainer" },
+    { name: "Hannes", gender: "m", title: "Pokémon Trainer", bossTitle: "Ass-Trainer" },
+    { name: "Ken",    gender: "m", title: "Pokémon Trainer", bossTitle: "Ass-Trainer" },
+    { name: "Gideon", gender: "m", title: "Pokémon Trainer", bossTitle: "Ass-Trainer" },
+    { name: "Maja",   gender: "f", title: "Pokémon Trainerin", bossTitle: "Ass-Trainerin" },
+    { name: "Fiona",  gender: "f", title: "Pokémon Trainerin", bossTitle: "Ass-Trainerin" },
+    { name: "Sarah",  gender: "f", title: "Pokémon Trainerin", bossTitle: "Ass-Trainerin" },
+    { name: "Laura",  gender: "f", title: "Pokémon Trainerin", bossTitle: "Ass-Trainerin" }
   ];
 
   const trainer = trainerPool[Math.floor(Math.random() * trainerPool.length)];
-  const fullTrainerName = `${trainer.title} ${trainer.name}`;
+  const fullTrainerName = isBossTrainer
+    ? `${trainer.bossTitle} ${trainer.name}`
+    : `${trainer.title} ${trainer.name}`;
 
   const randomSeed = `${trainer.name}_${Math.floor(Math.random() * 1000)}`;
   const hairList = trainer.gender === "m"
@@ -2647,15 +2674,24 @@ function startTrainerBattle() {
 
   const avatarUrl = `https://api.dicebear.com/9.x/adventurer/svg?seed=${encodeURIComponent(randomSeed)}&hair=${hairList}&backgroundColor=b6e3f4,c0aede,d1d4f9,ffd5dc,ffdfbf`;
 
-  const levelOffsets = [-4, -2, +2];
-  const nonLegendaryPool = POKEMON_DATABASE.filter(p => !p.isLegendary && (p.stage === 0 || p.isSingleStage));
   const trainerTeam = [];
 
-  for (let i = 0; i < 3; i++) {
-    const tpl = nonLegendaryPool[Math.floor(Math.random() * nonLegendaryPool.length)];
-    const inst = createPokemonInstance(tpl);
-    const enemyLevel = Math.max(1, maxPlayerLevel + levelOffsets[i]);
-    trainerTeam.push(prepareSpawnPokemon(inst, playerMaxStage, enemyLevel));
+  if (isBossTrainer) {
+    // 1 starkes Boss-Pokémon auf höchster Team-Evolutionsstufe & +5 Level über stärkstem Team-Pokémon
+    const bossTpl = pickTrainerPokemonTemplate(playerMaxStage);
+    const bossInst = createPokemonInstance(bossTpl);
+    const bossLevel = maxPlayerLevel + 5;
+    trainerTeam.push(prepareSpawnPokemon(bossInst, playerMaxStage, bossLevel));
+  } else {
+    // 3 Pokémon mit Team-Stufenlogik (determineSpawnStage) und Level-Offsets -4 / -2 / +2
+    const levelOffsets = [-4, -2, +2];
+    for (let i = 0; i < 3; i++) {
+      const slotStage = determineSpawnStage(team);
+      const tpl = pickTrainerPokemonTemplate(slotStage);
+      const inst = createPokemonInstance(tpl);
+      const enemyLevel = Math.max(1, maxPlayerLevel + levelOffsets[i]);
+      trainerTeam.push(prepareSpawnPokemon(inst, playerMaxStage, enemyLevel));
+    }
   }
 
   isTrainerBattle = true;
@@ -2664,6 +2700,7 @@ function startTrainerBattle() {
     name: fullTrainerName,
     shortName: trainer.name,
     avatarUrl: avatarUrl,
+    isBoss: isBossTrainer,
     team: trainerTeam,
     currentIndex: 0,
     totalExp: 0
@@ -2691,14 +2728,25 @@ function startTrainerBattle() {
 
   const banner = document.getElementById('trainer-challenge-banner');
   if (banner) {
-    banner.innerHTML = `
-      <div style="font-size:12px; color:#ffcb05; letter-spacing:2px; margin-bottom:6px;">⚔️ 3 GEGEN 3 TRAINER-DUELL ⚔️</div>
-      <img src="${avatarUrl}" alt="${trainer.name}" style="width:85px; height:85px; border-radius:50%; border:3px solid #ffcb05; background:#1e293b; margin:6px auto; display:block; box-shadow:0 6px 15px rgba(0,0,0,0.6);">
-      <div style="font-size:15px; font-weight:900; color:#fff; margin-top:6px;">Herausforderung von<br><span style="color:#ffcb05; font-size:18px;">${fullTrainerName}</span>!</div>
-      <div style="font-size:12px; color:#cbd5e1; margin-top:6px;">Beide Seiten treten mit bis zu 3 Pokémon an 🔴🔴🔴</div>
-    `;
-    banner.classList.remove('hidden');
-    banner.style.cssText = "position:absolute; top:38%; left:50%; transform:translate(-50%,-50%); width:85%; max-width:300px; background:rgba(15,23,42,0.97); border:3px solid #ffcb05; border-radius:22px; padding:18px; text-align:center; z-index:10005; box-shadow:0 0 40px rgba(255,203,5,0.7), 0 15px 30px rgba(0,0,0,0.9); display:block;";
+    if (isBossTrainer) {
+      banner.innerHTML = `
+        <div style="font-size:12px; color:#f87171; letter-spacing:2px; font-weight:bold; margin-bottom:6px;">👑 ASS-TRAINER BOSS-DUELL 👑</div>
+        <img src="${avatarUrl}" alt="${trainer.name}" style="width:85px; height:85px; border-radius:50%; border:3px solid #ef4444; background:#1e293b; margin:6px auto; display:block; box-shadow:0 6px 15px rgba(239,68,68,0.6);">
+        <div style="font-size:15px; font-weight:900; color:#fff; margin-top:6px;">Boss-Herausforderung von<br><span style="color:#ffcb05; font-size:18px;">${fullTrainerName}</span>!</div>
+        <div style="font-size:12px; color:#fecaca; margin-top:6px;">1 übermächtiges Ass-Pokémon (Lv. ${currentEnemy.level}) 🔴 • 5× EXP &amp; Boss-Beute!</div>
+      `;
+      banner.classList.remove('hidden');
+      banner.style.cssText = "position:absolute; top:38%; left:50%; transform:translate(-50%,-50%); width:85%; max-width:300px; background:rgba(15,23,42,0.97); border:3px solid #ef4444; border-radius:22px; padding:18px; text-align:center; z-index:10005; box-shadow:0 0 40px rgba(239,68,68,0.75), 0 15px 30px rgba(0,0,0,0.9); display:block;";
+    } else {
+      banner.innerHTML = `
+        <div style="font-size:12px; color:#ffcb05; letter-spacing:2px; margin-bottom:6px;">⚔️ 3 GEGEN 3 TRAINER-DUELL ⚔️</div>
+        <img src="${avatarUrl}" alt="${trainer.name}" style="width:85px; height:85px; border-radius:50%; border:3px solid #ffcb05; background:#1e293b; margin:6px auto; display:block; box-shadow:0 6px 15px rgba(0,0,0,0.6);">
+        <div style="font-size:15px; font-weight:900; color:#fff; margin-top:6px;">Herausforderung von<br><span style="color:#ffcb05; font-size:18px;">${fullTrainerName}</span>!</div>
+        <div style="font-size:12px; color:#cbd5e1; margin-top:6px;">Beide Seiten treten mit bis zu 3 Pokémon an 🔴🔴🔴</div>
+      `;
+      banner.classList.remove('hidden');
+      banner.style.cssText = "position:absolute; top:38%; left:50%; transform:translate(-50%,-50%); width:85%; max-width:300px; background:rgba(15,23,42,0.97); border:3px solid #ffcb05; border-radius:22px; padding:18px; text-align:center; z-index:10005; box-shadow:0 0 40px rgba(255,203,5,0.7), 0 15px 30px rgba(0,0,0,0.9); display:block;";
+    }
     setTimeout(() => {
       banner.classList.add('hidden');
       banner.style.display = 'none';
@@ -2707,19 +2755,23 @@ function startTrainerBattle() {
 
   const badge = document.getElementById('battle-trainer-badge');
   if (badge) {
+    const borderCol = isBossTrainer ? '#ef4444' : '#ffcb05';
+    const labelText = isBossTrainer ? `👑 ${trainer.name}` : trainer.name;
     badge.innerHTML = `
-      <img src="${avatarUrl}" alt="${trainer.name}" style="width:46px; height:46px; border-radius:50%; border:2px solid #ffcb05; background:#1e293b; object-fit:cover;">
-      <div style="font-size:10px; font-weight:900; color:#ffcb05; text-transform:uppercase; margin-top:3px; text-align:center;">${trainer.name}</div>
+      <img src="${avatarUrl}" alt="${trainer.name}" style="width:46px; height:46px; border-radius:50%; border:2px solid ${borderCol}; background:#1e293b; object-fit:cover;">
+      <div style="font-size:10px; font-weight:900; color:${borderCol}; text-transform:uppercase; margin-top:3px; text-align:center;">${labelText}</div>
     `;
     badge.classList.remove('hidden');
-    badge.style.cssText = "position:absolute; top:115px; left:14px; background:rgba(15,23,42,0.92); border:2px solid #ffcb05; border-radius:14px; padding:8px; display:flex; flex-direction:column; align-items:center; z-index:80; box-shadow:0 6px 16px rgba(0,0,0,0.7);";
+    badge.style.cssText = `position:absolute; top:115px; left:14px; background:rgba(15,23,42,0.92); border:2px solid ${borderCol}; border-radius:14px; padding:8px; display:flex; flex-direction:column; align-items:center; z-index:80; box-shadow:0 6px 16px rgba(0,0,0,0.7);`;
   }
 
   updateBattleUI();
 
   const warnBox = document.getElementById('battle-warning-box');
   if (warnBox) {
-    warnBox.innerText = `⚔️ Herausforderung von ${fullTrainerName}!`;
+    warnBox.innerText = isBossTrainer
+      ? `👑 BOSS-HERAUSFORDERUNG von ${fullTrainerName}!`
+      : `⚔️ Herausforderung von ${fullTrainerName}!`;
   }
 }
 
@@ -2740,7 +2792,9 @@ function updateBattleUI() {
       const ballsStr = currentTrainer.team
         .map((_, idx) => (idx < currentTrainer.currentIndex ? "⚫" : "🔴"))
         .join(" ");
-      trainerHud.innerHTML = `<span>${ballsStr}</span>`;
+      trainerHud.innerHTML = currentTrainer.isBoss
+        ? `<span>👑 ${ballsStr}</span>`
+        : `<span>${ballsStr}</span>`;
     }
     if (playerBallsHud) {
       playerBallsHud.classList.remove('hidden');
@@ -3206,7 +3260,8 @@ function executeEnemyDamage(isSpecial = false) {
     triggerElementalFX(currentEnemy.type, 'down');
 
     setTimeout(() => {
-      const rawDmg = Math.round(currentEnemy.maxHp * 0.40);
+      const enemySpecialStat = currentEnemy.specialAttack || Math.round(currentEnemy.maxHp * 0.30);
+      const rawDmg = Math.round(currentEnemy.maxHp * 0.20) + enemySpecialStat;
       const enemyRes = calculateElementalDamage(currentEnemy, playerBattlePokemon, rawDmg, true);
       playerBattlePokemon.hp = Math.max(0, playerBattlePokemon.hp - enemyRes.damage);
       updateBattleUI();
@@ -3243,7 +3298,7 @@ function executeEnemyDamage(isSpecial = false) {
   document.getElementById('battle-warning-box').innerText = `⚠️ ${currentEnemy.name} greift an!`;
 
   setTimeout(() => {
-    const rawDmg = Math.round(currentEnemy.maxHp * 0.20);
+    const rawDmg = Math.round(currentEnemy.maxHp * 0.25);
     const enemyRes = calculateElementalDamage(currentEnemy, playerBattlePokemon, rawDmg, false);
     playerBattlePokemon.hp = Math.max(0, playerBattlePokemon.hp - enemyRes.damage);
     updateBattleUI();
@@ -3937,8 +3992,7 @@ function attemptCatch() {
   if (isTrainingMode || isTrainerBattle || isWithinHomeZone() || isDrivingMode()) return;
   if ((currentSaveData.pokeballs || 0) <= 0) return alert("Keine Pokébälle mehr im Beutel!");
   CatchEngine.startCatchSession();
-}
-/* =========================================================
+}/* =========================================================
    POKÉMON REAL-LIFE RPG - APP.JS (TEIL 4 VON 4)
    4. PROGRESSION (EXP-AUFTEILUNG/QUEUE), EVOLUTION & BACKUP
    ========================================================= */
