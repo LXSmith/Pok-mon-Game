@@ -1670,37 +1670,152 @@ setInterval(() => {
   if (typeof updateHomeZoneUI === 'function') updateHomeZoneUI();
 }, 5000);
 
+// Bewegungs-Tracker für laufenden Scan (30 Sek. ohne >=15 m -> +20 Sek. Rücksprung, gedeckelt auf Startdauer)
+const SCAN_STALL_CHECK_MS = 30000;
+const SCAN_STALL_PENALTY_MS = 20000;
+const SCAN_MIN_MOVE_METERS = 15;
+let scanRemainingMs = 0;
+let scanInitialDurationMs = 0;
+let scanLastTickTime = 0;
+let scanMoveAnchorPos = null;
+let scanMoveAnchorTime = 0;
+let scanStallNoticeUntil = 0;
+
+function updateScanningStatusText(now = Date.now()) {
+  if (!isScanning) return;
+  const statusText = document.getElementById('radar-status-text');
+  if (!statusText) return;
+
+  if (now < scanStallNoticeUntil) {
+    statusText.innerText = "🚶 Bewege dich weiter – Signal schwindet (+20s)!";
+    return;
+  }
+
+  const boosterActive = isScanBoosterActive();
+  statusText.innerText = (currentScanType === 'power' && boosterActive)
+    ? "⚡ Power-Scan (Booster aktiv)..."
+    : "Scanne Umgebung...";
+}
+
+function checkScanMovement(now = Date.now()) {
+  if (!isScanning) return;
+
+  const exempt = (typeof isWithinHomeZone === 'function' && isWithinHomeZone()) ||
+                 (typeof isDrivingMode === 'function' && isDrivingMode());
+
+  if (exempt) {
+    scanMoveAnchorTime = now;
+    if (currentPosition) {
+      scanMoveAnchorPos = { lat: currentPosition.lat, lon: currentPosition.lon };
+    }
+    if (scanStallNoticeUntil > 0) {
+      scanStallNoticeUntil = 0;
+      updateScanningStatusText(now);
+    }
+    return;
+  }
+
+  if (!currentPosition) return;
+
+  if (!scanMoveAnchorPos) {
+    scanMoveAnchorPos = { lat: currentPosition.lat, lon: currentPosition.lon };
+    scanMoveAnchorTime = now;
+    return;
+  }
+
+  const movedMeters = calculateDistance(
+    scanMoveAnchorPos.lat, scanMoveAnchorPos.lon,
+    currentPosition.lat, currentPosition.lon
+  );
+
+  if (movedMeters >= SCAN_MIN_MOVE_METERS) {
+    scanMoveAnchorPos = { lat: currentPosition.lat, lon: currentPosition.lon };
+    scanMoveAnchorTime = now;
+    if (scanStallNoticeUntil > 0) {
+      scanStallNoticeUntil = 0;
+      updateScanningStatusText(now);
+    }
+  }
+}
+
+function tickScanProcess() {
+  if (!isScanning) {
+    clearInterval(scanTimer);
+    scanTimer = null;
+    return;
+  }
+
+  const now = Date.now();
+  const elapsed = Math.max(0, now - scanLastTickTime);
+  scanLastTickTime = now;
+
+  checkScanMovement(now);
+  scanRemainingMs -= elapsed;
+
+  const exempt = (typeof isWithinHomeZone === 'function' && isWithinHomeZone()) ||
+                 (typeof isDrivingMode === 'function' && isDrivingMode());
+
+  if (!exempt && scanMoveAnchorPos && (now - scanMoveAnchorTime) >= SCAN_STALL_CHECK_MS) {
+    const cycles = Math.floor((now - scanMoveAnchorTime) / SCAN_STALL_CHECK_MS);
+    scanRemainingMs = Math.min(scanInitialDurationMs, scanRemainingMs + (cycles * SCAN_STALL_PENALTY_MS));
+    scanMoveAnchorTime = now;
+    if (currentPosition) {
+      scanMoveAnchorPos = { lat: currentPosition.lat, lon: currentPosition.lon };
+    }
+    scanStallNoticeUntil = now + 5000;
+  }
+
+  if (scanRemainingMs <= 0) {
+    clearInterval(scanTimer);
+    scanTimer = null;
+    triggerSignalDetected();
+    return;
+  }
+
+  updateScanningStatusText(now);
+}
+
 function startScanProcess(type) {
   closeScanModal();
+  clearInterval(scanTimer);
+  clearTimeout(scanTimer);
+  scanTimer = null;
+
   currentScanType = type;
   isScanning = true;
 
   const triggerBtn = document.getElementById('btn-scan-trigger');
   const ringContainer = document.getElementById('radar-ring-container');
-  const statusText = document.getElementById('radar-status-text');
 
   const boosterActive = isScanBoosterActive();
   const powerFactor = boosterActive ? 0.5 : 1.0;
 
   triggerBtn.innerHTML = `<span aria-hidden="true">🛑</span><span>SCAN ABBRECHEN</span>`;
   ringContainer.className = "radar-rings state-scanning";
-  statusText.innerText = (type === 'power' && boosterActive)
-    ? "⚡ Power-Scan (Booster aktiv)..."
-    : "Scanne Umgebung...";
 
   // Im Heim-Bereich: Quick Scan 10–30 Sek. | Unterwegs: 30–180 Sek. | Power-Scan: 5–12 Min. (halbiert mit Booster)
-  let durationMs = (type === 'quick')
+  const durationMs = (type === 'quick')
     ? (isWithinHomeZone() ? (Math.random() * 20 + 10) * 1000 : (Math.random() * 150 + 30) * 1000)
     : ((Math.random() * 7 + 5) * 60 * 1000) * powerFactor;
 
-  clearTimeout(scanTimer);
-  scanTimer = setTimeout(() => {
-    triggerSignalDetected();
-  }, durationMs);
+  const now = Date.now();
+  scanInitialDurationMs = durationMs;
+  scanRemainingMs = durationMs;
+  scanLastTickTime = now;
+  scanMoveAnchorPos = currentPosition ? { lat: currentPosition.lat, lon: currentPosition.lon } : null;
+  scanMoveAnchorTime = now;
+  scanStallNoticeUntil = 0;
+
+  updateScanningStatusText(now);
+  scanTimer = setInterval(tickScanProcess, 1000);
 }
 
 function forceDevSpawn() {
+  clearInterval(scanTimer);
+  clearTimeout(scanTimer);
+  scanTimer = null;
   isScanning = false;
+  scanStallNoticeUntil = 0;
   currentScanType = 'quick';
 
   if (!currentPosition) {
@@ -1715,7 +1830,11 @@ function forceDevSpawn() {
 }
 
 function triggerSignalDetected() {
+  clearInterval(scanTimer);
+  clearTimeout(scanTimer);
+  scanTimer = null;
   isScanning = false;
+  scanStallNoticeUntil = 0;
   triggerVibration([300, 100, 300]);
 
   if (!targetPokemonCoords) {
@@ -1933,6 +2052,7 @@ function onGPSPositionUpdated() {
   updateHomeZoneUI();
   updateScanBoosterUI();
   updateRadarBgMap();
+  if (isScanning) checkScanMovement(Date.now());
 
   const ringContainer = document.getElementById('radar-ring-container');
   if (ringContainer && !isNaN(currentHeading)) {
@@ -2371,7 +2491,13 @@ function closeStatCoachEncounter() {
 }
 
 function cancelScan() {
+  clearInterval(scanTimer);
   clearTimeout(scanTimer);
+  scanTimer = null;
+  scanRemainingMs = 0;
+  scanInitialDurationMs = 0;
+  scanMoveAnchorPos = null;
+  scanStallNoticeUntil = 0;
   targetPokemonCoords = null;
   resetRadarUI();
 }
