@@ -3992,9 +3992,11 @@ function attemptCatch() {
   if (isTrainingMode || isTrainerBattle || isWithinHomeZone() || isDrivingMode()) return;
   if ((currentSaveData.pokeballs || 0) <= 0) return alert("Keine Pokébälle mehr im Beutel!");
   CatchEngine.startCatchSession();
-}/* =========================================================
+}
+
+/* =========================================================
    POKÉMON REAL-LIFE RPG - APP.JS (TEIL 4 VON 4)
-   4. PROGRESSION (EXP-AUFTEILUNG/QUEUE), EVOLUTION & BACKUP
+   4. PROGRESSION (EXP-AUFTEILUNG/BOSS-BEUTE), EVOLUTION & BACKUP
    ========================================================= */
 
 let pendingTrainerRewardData = null;
@@ -4048,15 +4050,70 @@ function applyExpMapToTeam(expMap) {
   return breakdown;
 }
 
+/* BOSS-BEUTE: 25% 20 Pokébälle | 25% Sonderbonbon | 25% Supertrank | 25% Rare Stage-0 Pokémon */
+function grantBossTrainerReward() {
+  const roll = Math.random();
+
+  if (roll < 0.25) {
+    currentSaveData.pokeballs = (currentSaveData.pokeballs || 0) + 20;
+    return "🎁 +20 Pokébälle erhalten!";
+  }
+  if (roll < 0.50) {
+    currentSaveData.rareCandies = (currentSaveData.rareCandies || 0) + 1;
+    return "🍬 +1 Sonderbonbon erhalten!";
+  }
+  if (roll < 0.75) {
+    currentSaveData.superPotions = (currentSaveData.superPotions || 0) + 1;
+    return "🧪 +1 Supertrank erhalten!";
+  }
+
+  // 25 %: Eines der 12 echten Rare-Stage-0-Pokémon (ohne Single-Stage) auf Level des zweitstärksten Team-Pokémon
+  const rareStage0Pool = POKEMON_DATABASE.filter(p =>
+    !p.isLegendary &&
+    p.isRare &&
+    p.stage === 0 &&
+    !p.isSingleStage
+  );
+
+  if (rareStage0Pool.length === 0) {
+    currentSaveData.pokeballs = (currentSaveData.pokeballs || 0) + 20;
+    return "🎁 +20 Pokébälle erhalten!";
+  }
+
+  const team = currentSaveData.pokemonTeam || [];
+  const rewardLevel = (typeof getSecondStrongestLevel === 'function')
+    ? getSecondStrongestLevel(team)
+    : 1;
+  const playerMaxStage = (typeof getPlayerMaxStage === 'function')
+    ? getPlayerMaxStage(team)
+    : 0;
+
+  const tpl = rareStage0Pool[Math.floor(Math.random() * rareStage0Pool.length)];
+  const baseInst = createPokemonInstance(tpl);
+  const rewardMon = prepareSpawnPokemon(baseInst, playerMaxStage, rewardLevel);
+
+  registerPokemonInPokedex(rewardMon.name);
+
+  if (currentSaveData.pokemonTeam.length < 3) {
+    currentSaveData.pokemonTeam.push(rewardMon);
+    return `🌟 Rare-Pokémon erhalten: ${rewardMon.name} (Lv. ${rewardMon.level}) ist jetzt im Team!`;
+  } else {
+    if (!currentSaveData.pokemonBox) currentSaveData.pokemonBox = [];
+    currentSaveData.pokemonBox.push(rewardMon);
+    return `🌟 Rare-Pokémon erhalten: ${rewardMon.name} (Lv. ${rewardMon.level}) wurde in die Lagerbox geschickt!`;
+  }
+}
+
 function winBattle() {
   clearTimeout(dodgeTimer);
   isDodgeWindowActive = false;
   CatchEngine.stopCatchSession();
 
-  // Falls 3v3-Trainerkampf: EXP für diesen Gegner sofort nach aktuellem HP-Stand verbuchen
+  // Falls Trainerkampf (3v3 oder 1v1 Boss): EXP für diesen Gegner sofort nach aktuellem HP-Stand verbuchen
   if (isTrainerBattle && currentTrainer) {
     if (!currentTrainer.expMap) currentTrainer.expMap = new Map();
-    const monExp = Math.round(currentEnemy.maxHp * 0.75);
+    const expFactor = currentTrainer.isBoss ? 3.75 : 0.75; // Boss = 5× Einzel-Trainer-EXP
+    const monExp = Math.round(currentEnemy.maxHp * expFactor);
     currentTrainer.totalExp += monExp;
     recordCurrentEnemyExp(monExp, currentTrainer.expMap);
 
@@ -4128,28 +4185,34 @@ function winBattle() {
       // WICHTIG: Daten sichern BEVOR currentTrainer auf null gesetzt wird!
       const trainerName = currentTrainer.name;
       const trainerAvatar = currentTrainer.avatarUrl;
+      const wasBoss = Boolean(currentTrainer.isBoss);
       const earnedExp = currentTrainer.totalExp;
       const expMap = currentTrainer.expMap || new Map();
 
       addTrainerExp(earnedExp);
 
-      // Zufalls-Belohnung: 50% 10 Pokébälle, 35% 1 Heiltrank, 15% 1 Sonderbonbon
-      const roll = Math.random();
-      let rewardText = "";
-      if (roll < 0.50) {
-        currentSaveData.pokeballs += 10;
-        rewardText = "🎁 +10 Pokébälle erhalten!";
-      } else if (roll < 0.85) {
-        currentSaveData.potions = (currentSaveData.potions || 0) + 1;
-        rewardText = "🧪 +1 Heiltrank erhalten!";
-      } else {
-        currentSaveData.rareCandies = (currentSaveData.rareCandies || 0) + 1;
-        rewardText = "🍬 +1 Sonderbonbon erhalten!";
-      }
-
+      // EXP zuerst auf bestehendes Kampfteam auszahlen, danach ggf. Boss-Beute vergeben
       const breakdown = applyExpMapToTeam(expMap);
 
-      // Gesamtes 3er-Team nach dem Trainer-Duell wieder auf 100% KP heilen
+      let rewardText = "";
+      if (wasBoss) {
+        rewardText = grantBossTrainerReward();
+      } else {
+        // Reguläre Trainer-Belohnung: 50% 10 Pokébälle, 35% 1 Heiltrank, 15% 1 Sonderbonbon
+        const roll = Math.random();
+        if (roll < 0.50) {
+          currentSaveData.pokeballs += 10;
+          rewardText = "🎁 +10 Pokébälle erhalten!";
+        } else if (roll < 0.85) {
+          currentSaveData.potions = (currentSaveData.potions || 0) + 1;
+          rewardText = "🧪 +1 Heiltrank erhalten!";
+        } else {
+          currentSaveData.rareCandies = (currentSaveData.rareCandies || 0) + 1;
+          rewardText = "🍬 +1 Sonderbonbon erhalten!";
+        }
+      }
+
+      // Gesamtes Team nach dem Trainer-Duell wieder auf 100% KP heilen
       (currentSaveData.pokemonTeam || []).forEach(p => { p.hp = p.maxHp; });
 
       isTrainerBattle = false;
@@ -4159,10 +4222,17 @@ function winBattle() {
       pendingTrainerRewardData = {
         earnedExp: earnedExp,
         breakdown: breakdown,
-        rewardText: rewardText
+        rewardText: rewardText,
+        isBoss: wasBoss
       };
 
       ensureTrainerUIElements();
+
+      const defeatScreen = document.getElementById('trainer-defeat-screen');
+      const defeatTitle = defeatScreen ? defeatScreen.querySelector('h2') : null;
+      if (defeatTitle) {
+        defeatTitle.innerText = wasBoss ? "👑 SIEG GEGEN ASS-TRAINER! 👑" : "SIEG GEGEN TRAINER!";
+      }
 
       // Große Trainer-Karte mit Avatar füllen und einblenden
       const bigNameEl = document.getElementById('big-trainer-name');
@@ -4173,7 +4243,6 @@ function winBattle() {
         bigCardAvatar.innerHTML = `<img src="${trainerAvatar}" alt="${trainerName}" style="width:100%; height:100%; border-radius:50%; object-fit:cover;">`;
       }
 
-      const defeatScreen = document.getElementById('trainer-defeat-screen');
       const crossOverlay = document.getElementById('red-cross-overlay');
       const nextBtn = document.getElementById('trainer-defeat-next-btn');
 
@@ -4229,13 +4298,15 @@ function closeTrainerDefeatOverlay() {
   const data = pendingTrainerRewardData;
   pendingTrainerRewardData = null;
 
+  const bonusLabel = data.isBoss ? "(👑 5× Boss-EXP!)" : "(+50% Trainer-Bonus!)";
+
   if (data.breakdown && data.breakdown.length > 1) {
     const summary = data.breakdown.map(b => `${b.name} +${b.exp}`).join(' • ');
-    document.getElementById('victory-exp-text').innerText = `${summary} EXP (+50% Trainer-Bonus!)`;
+    document.getElementById('victory-exp-text').innerText = `${summary} EXP ${bonusLabel}`;
   } else if (data.breakdown && data.breakdown.length === 1) {
-    document.getElementById('victory-exp-text').innerText = `+${data.breakdown[0].exp} EXP (+50% Trainer-Bonus!)`;
+    document.getElementById('victory-exp-text').innerText = `+${data.breakdown[0].exp} EXP ${bonusLabel}`;
   } else {
-    document.getElementById('victory-exp-text').innerText = `+${data.earnedExp} EXP (+50% Trainer-Bonus!)`;
+    document.getElementById('victory-exp-text').innerText = `+${data.earnedExp} EXP ${bonusLabel}`;
   }
   document.getElementById('victory-item-text').innerText = data.rewardText;
 
@@ -4243,6 +4314,7 @@ function closeTrainerDefeatOverlay() {
   window._launchEvolutionAfterVictory = false;
   document.getElementById('victory-screen').classList.remove('hidden');
 }
+
 /* POKÉMON EXP & LEVEL-UP STAT-ZUWACHS
    - Single-Stage (ohne Evo): +4 Max-KP pro Level
    - Normale Pokémon: +3 Max-KP pro Level
@@ -4500,4 +4572,3 @@ if (document.readyState === 'loading') {
 } else {
   safeStartIntro();
 }
-
