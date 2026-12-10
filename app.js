@@ -1643,36 +1643,17 @@ function isScanBoosterActive() {
   return Date.now() < (currentSaveData?.scanBoosterUntil || 0);
 }
 
-function updateHomeZoneUI() {
+function updateScanBoosterUI() {
   const radarScreen = document.getElementById('screen-radar-hud');
   if (!radarScreen) return;
 
-  let badge = document.getElementById('home-zone-badge');
+  let badge = document.getElementById('scan-booster-badge');
   if (!badge) {
     badge = document.createElement('div');
-    badge.id = 'home-zone-badge';
-    badge.style.cssText = "position:absolute; top:72px; right:16px; background:rgba(16, 185, 129, 0.2); border:2px solid #10b981; color:#ecfdf5; padding:6px 12px; border-radius:20px; font-size:12px; font-weight:bold; display:none; align-items:center; gap:6px; z-index:50; box-shadow:0 4px 12px rgba(0,0,0,0.4); backdrop-filter:blur(4px); pointer-events:none;";
+    badge.id = 'scan-booster-badge';
+    badge.style.cssText = "position:absolute; top:72px; left:16px; background:rgba(250, 204, 21, 0.2); border:2px solid #facc15; color:#fef08a; padding:6px 12px; border-radius:20px; font-size:11px; font-weight:bold; display:none; align-items:center; gap:5px; z-index:50; box-shadow:0 4px 12px rgba(0,0,0,0.4); backdrop-filter:blur(4px); pointer-events:none;";
     radarScreen.appendChild(badge);
   }
-
-  if (isDrivingMode()) {
-    badge.style.background = "rgba(245, 158, 11, 0.22)";
-    badge.style.borderColor = "#f59e0b";
-    badge.style.color = "#fef3c7";
-    badge.innerHTML = `<span style="font-size:16px;">🚗</span><span>Fahrmodus</span>`;
-    badge.style.display = 'flex';
-  } else if (typeof isWithinHomeZone === 'function' && isWithinHomeZone()) {
-    badge.style.background = "rgba(16, 185, 129, 0.2)";
-    badge.style.borderColor = "#10b981";
-    badge.style.color = "#ecfdf5";
-    badge.innerHTML = `<span style="font-size:16px;">🏠</span><span>Zuhause</span>`;
-    badge.style.display = 'flex';
-  } else {
-    badge.style.display = 'none';
-  }
-
-  if (typeof updateInstantSpawnButtonUI === 'function') updateInstantSpawnButtonUI();
-}
 
   const remainingMs = Math.max(0, (currentSaveData?.scanBoosterUntil || 0) - Date.now());
   if (remainingMs > 0) {
@@ -1684,7 +1665,7 @@ function updateHomeZoneUI() {
   }
 }
 
-/* SOFORT-EREIGNIS FÜR 5 POKÉBÄLLE (WIE SCHNELLER SCAN, OHNE BEWEGUNG) */
+/* SOFORT-EREIGNIS FÜR 5 POKÉBÄLLE (NUR UNTERWEGS, NICHT ZUHAUSE ODER IM FAHRMODUS) */
 const INSTANT_SPAWN_COST = 5;
 
 function updateInstantSpawnButtonUI() {
@@ -1708,6 +1689,15 @@ function updateInstantSpawnButtonUI() {
     }
   }
 
+  const inHomeZone = (typeof isWithinHomeZone === 'function' && isWithinHomeZone());
+  const inDriving = (typeof isDrivingMode === 'function' && isDrivingMode());
+
+  if (inHomeZone || inDriving) {
+    btn.style.display = 'none';
+    return;
+  }
+
+  btn.style.display = 'flex';
   const balls = currentSaveData?.pokeballs || 0;
   const canAfford = balls >= INSTANT_SPAWN_COST;
   btn.style.opacity = canAfford ? "1" : "0.45";
@@ -1717,6 +1707,12 @@ function updateInstantSpawnButtonUI() {
 function triggerInstantQuickSpawn() {
   if (typeof requestCompassPermission === 'function') requestCompassPermission();
   if (typeof unlockAudio === 'function') unlockAudio();
+
+  if ((typeof isWithinHomeZone === 'function' && isWithinHomeZone()) ||
+      (typeof isDrivingMode === 'function' && isDrivingMode())) {
+    updateInstantSpawnButtonUI();
+    return;
+  }
 
   const team = currentSaveData?.pokemonTeam || [];
   if (team.length === 0) return;
@@ -1732,16 +1728,13 @@ function triggerInstantQuickSpawn() {
   );
   if (!confirmed) return;
 
-  // Laufenden Scan oder noch offenen Radar-Punkt sauber abbrechen
   cancelScan();
 
-  // 5 Pokébälle abziehen & speichern
   currentSaveData.pokeballs -= INSTANT_SPAWN_COST;
   saveCurrentData();
   loadDashboard();
   updateInstantSpawnButtonUI();
 
-  // Exakt wie Schneller Scan direkt auslösen (ohne Wartezeit & Laufweg)
   currentScanType = 'quick';
   triggerVibration([150, 80, 150]);
   try { playBeep(740, 0.15); } catch (e) {}
@@ -1988,9 +1981,11 @@ function updateHomeZoneUI() {
     badge.style.color = "#ecfdf5";
     badge.innerHTML = `<span style="font-size:16px;">🏠</span><span>Zuhause</span>`;
     badge.style.display = 'flex';
-  } else {
+    } else {
     badge.style.display = 'none';
   }
+
+  if (typeof updateInstantSpawnButtonUI === 'function') updateInstantSpawnButtonUI();
 }
 
 /* =========================================================
@@ -2056,10 +2051,10 @@ function ensureRadarBgMapContainer() {
 }
 
 function initOrRefreshRadarBgMap() {
+  if (typeof updateInstantSpawnButtonUI === 'function') updateInstantSpawnButtonUI();
   if (typeof L === 'undefined') return;
   const mapEl = ensureRadarBgMapContainer();
   if (!mapEl) return;
-
   const fallbackCenter = currentPosition
     || (currentSaveData && currentSaveData.homePos)
     || { lat: 51.1657, lon: 10.4515 };
