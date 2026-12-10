@@ -1643,17 +1643,36 @@ function isScanBoosterActive() {
   return Date.now() < (currentSaveData?.scanBoosterUntil || 0);
 }
 
-function updateScanBoosterUI() {
+function updateHomeZoneUI() {
   const radarScreen = document.getElementById('screen-radar-hud');
   if (!radarScreen) return;
 
-  let badge = document.getElementById('scan-booster-badge');
+  let badge = document.getElementById('home-zone-badge');
   if (!badge) {
     badge = document.createElement('div');
-    badge.id = 'scan-booster-badge';
-    badge.style.cssText = "position:absolute; top:72px; left:16px; background:rgba(250, 204, 21, 0.2); border:2px solid #facc15; color:#fef08a; padding:6px 12px; border-radius:20px; font-size:11px; font-weight:bold; display:none; align-items:center; gap:5px; z-index:50; box-shadow:0 4px 12px rgba(0,0,0,0.4); backdrop-filter:blur(4px); pointer-events:none;";
+    badge.id = 'home-zone-badge';
+    badge.style.cssText = "position:absolute; top:72px; right:16px; background:rgba(16, 185, 129, 0.2); border:2px solid #10b981; color:#ecfdf5; padding:6px 12px; border-radius:20px; font-size:12px; font-weight:bold; display:none; align-items:center; gap:6px; z-index:50; box-shadow:0 4px 12px rgba(0,0,0,0.4); backdrop-filter:blur(4px); pointer-events:none;";
     radarScreen.appendChild(badge);
   }
+
+  if (isDrivingMode()) {
+    badge.style.background = "rgba(245, 158, 11, 0.22)";
+    badge.style.borderColor = "#f59e0b";
+    badge.style.color = "#fef3c7";
+    badge.innerHTML = `<span style="font-size:16px;">🚗</span><span>Fahrmodus</span>`;
+    badge.style.display = 'flex';
+  } else if (typeof isWithinHomeZone === 'function' && isWithinHomeZone()) {
+    badge.style.background = "rgba(16, 185, 129, 0.2)";
+    badge.style.borderColor = "#10b981";
+    badge.style.color = "#ecfdf5";
+    badge.innerHTML = `<span style="font-size:16px;">🏠</span><span>Zuhause</span>`;
+    badge.style.display = 'flex';
+  } else {
+    badge.style.display = 'none';
+  }
+
+  if (typeof updateInstantSpawnButtonUI === 'function') updateInstantSpawnButtonUI();
+}
 
   const remainingMs = Math.max(0, (currentSaveData?.scanBoosterUntil || 0) - Date.now());
   if (remainingMs > 0) {
@@ -1663,6 +1682,70 @@ function updateScanBoosterUI() {
   } else {
     badge.style.display = 'none';
   }
+}
+
+/* SOFORT-EREIGNIS FÜR 5 POKÉBÄLLE (WIE SCHNELLER SCAN, OHNE BEWEGUNG) */
+const INSTANT_SPAWN_COST = 5;
+
+function updateInstantSpawnButtonUI() {
+  const radarScreen = document.getElementById('screen-radar-hud');
+  if (!radarScreen) return;
+
+  let btn = document.getElementById('btn-instant-spawn');
+  if (!btn) {
+    btn = document.createElement('button');
+    btn.id = 'btn-instant-spawn';
+    btn.type = 'button';
+    btn.className = 'btn-primary';
+    btn.style.cssText = "margin:10px auto 0 auto; width:100%; max-width:280px; display:flex; align-items:center; justify-content:center; gap:8px; background:linear-gradient(135deg, #dc2626, #ea580c); border:2px solid #facc15; color:#fff; font-weight:bold; font-size:13px; padding:10px 14px; border-radius:14px; box-shadow:0 4px 12px rgba(220,38,38,0.35); cursor:pointer;";
+    btn.onclick = triggerInstantQuickSpawn;
+
+    const scanBtn = document.getElementById('btn-scan-trigger');
+    if (scanBtn && scanBtn.parentElement) {
+      scanBtn.insertAdjacentElement('afterend', btn);
+    } else {
+      radarScreen.appendChild(btn);
+    }
+  }
+
+  const balls = currentSaveData?.pokeballs || 0;
+  const canAfford = balls >= INSTANT_SPAWN_COST;
+  btn.style.opacity = canAfford ? "1" : "0.45";
+  btn.innerHTML = `<span aria-hidden="true">🔴</span><span>SOFORT-EREIGNIS (${INSTANT_SPAWN_COST} Bälle)</span>`;
+}
+
+function triggerInstantQuickSpawn() {
+  if (typeof requestCompassPermission === 'function') requestCompassPermission();
+  if (typeof unlockAudio === 'function') unlockAudio();
+
+  const team = currentSaveData?.pokemonTeam || [];
+  if (team.length === 0) return;
+
+  const balls = currentSaveData.pokeballs || 0;
+  if (balls < INSTANT_SPAWN_COST) {
+    alert(`Du benötigst mindestens ${INSTANT_SPAWN_COST} Pokébälle für ein sofortiges Pokémon-Ereignis! (Aktuell: ${balls})`);
+    return;
+  }
+
+  const confirmed = confirm(
+    `Möchtest du wirklich ${INSTANT_SPAWN_COST} Pokébälle für ein sofortiges Pokémon-Ereignis ausgeben?\n(Pokébälle: ${balls} ➔ ${balls - INSTANT_SPAWN_COST})`
+  );
+  if (!confirmed) return;
+
+  // Laufenden Scan oder noch offenen Radar-Punkt sauber abbrechen
+  cancelScan();
+
+  // 5 Pokébälle abziehen & speichern
+  currentSaveData.pokeballs -= INSTANT_SPAWN_COST;
+  saveCurrentData();
+  loadDashboard();
+  updateInstantSpawnButtonUI();
+
+  // Exakt wie Schneller Scan direkt auslösen (ohne Wartezeit & Laufweg)
+  currentScanType = 'quick';
+  triggerVibration([150, 80, 150]);
+  try { playBeep(740, 0.15); } catch (e) {}
+  triggerRadarEncounter();
 }
 
 setInterval(() => {
