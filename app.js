@@ -455,7 +455,7 @@ function syncPokedexWithOwned() {
 function getRequiredExpForLevel(level) {
   const lv = Math.max(1, level || 1);
   const d = lv - 1;
-  return 80 + (d * 55) + (d * d * 8);
+  return 50 + (d * 50) + Math.round(d * d * 2.4);
 }
 
 // Geo & Map State
