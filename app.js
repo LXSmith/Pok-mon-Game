@@ -1678,12 +1678,12 @@ function updateInstantSpawnButtonUI() {
     btn.id = 'btn-instant-spawn';
     btn.type = 'button';
     btn.className = 'btn-primary';
-    btn.style.cssText = "margin:10px auto 0 auto; width:100%; max-width:280px; display:flex; align-items:center; justify-content:center; gap:8px; background:linear-gradient(135deg, #dc2626, #ea580c); border:2px solid #facc15; color:#fff; font-weight:bold; font-size:13px; padding:10px 14px; border-radius:14px; box-shadow:0 4px 12px rgba(220,38,38,0.35); cursor:pointer;";
+    btn.style.cssText = "position:relative; z-index:30; flex-shrink:0; margin:0 auto 10px auto; width:calc(100% - 40px); max-width:260px; display:flex; align-items:center; justify-content:center; gap:8px; background:linear-gradient(135deg, #dc2626, #ea580c); border:2px solid #facc15; color:#fff; font-weight:bold; font-size:13px; padding:10px 14px; border-radius:14px; box-shadow:0 4px 12px rgba(220,38,38,0.35); cursor:pointer;";
     btn.onclick = triggerInstantQuickSpawn;
 
-    const scanBtn = document.getElementById('btn-scan-trigger');
-    if (scanBtn && scanBtn.parentElement) {
-      scanBtn.insertAdjacentElement('afterend', btn);
+    const hudFooter = radarScreen.querySelector('.hud-footer');
+    if (hudFooter) {
+      radarScreen.insertBefore(btn, hudFooter);
     } else {
       radarScreen.appendChild(btn);
     }
@@ -1869,11 +1869,11 @@ function startScanProcess(type) {
   triggerBtn.innerHTML = `<span aria-hidden="true">🛑</span><span>SCAN ABBRECHEN</span>`;
   ringContainer.className = "radar-rings state-scanning";
 
-  // Im Heim-Bereich: Quick Scan 10–30 Sek. | Unterwegs: 30–180 Sek. | Power-Scan: 5–12 Min. (halbiert mit Booster)
+  // Im Heim-Bereich: Quick Scan 10–30 Sek. | Unterwegs: 30–180 Sek. | Power-Scan: 30–45 Min. (halbiert mit Booster)
   const durationMs = (type === 'quick')
     ? (isWithinHomeZone() ? (Math.random() * 20 + 10) * 1000 : (Math.random() * 150 + 30) * 1000)
-    : ((Math.random() * 7 + 5) * 60 * 1000) * powerFactor;
-
+    : ((Math.random() * 15 + 30) * 60 * 1000) * powerFactor;
+    
   const now = Date.now();
   scanInitialDurationMs = durationMs;
   scanRemainingMs = durationMs;
@@ -2684,9 +2684,14 @@ function prepareSpawnPokemon(pokemonData, playerMaxStage, forcedLevel = null) {
   }
 
   const levelUps = targetLevel - 1;
-  const hpPerLevel = spawn.isSingleStage ? 4 : 3;
+  let bonusHpFromLevels = 0;
+  for (let i = 0; i < levelUps; i++) {
+    bonusHpFromLevels += spawn.isSingleStage
+      ? (Math.floor(Math.random() * 5) + 2)  // Single-Stage: +2 bis +6 KP pro Level
+      : (Math.floor(Math.random() * 5) + 1); // Normal: +1 bis +5 KP pro Level
+  }
 
-  spawn.maxHp = level1Hp + (levelUps * hpPerLevel);
+  spawn.maxHp = level1Hp + bonusHpFromLevels;
   spawn.hp = spawn.maxHp;
   spawn.attack = Math.round(spawn.maxHp * 0.20);
   spawn.specialAttack = Math.round(level1Hp * 0.30) + levelUps;
@@ -4542,7 +4547,9 @@ function addPokemonExp(pokemon, amount) {
 
     pokemon.maxExp = getRequiredExpForLevel(pokemon.level);
 
-    const hpGain = pokemon.isSingleStage ? 4 : 3;
+        const hpGain = pokemon.isSingleStage
+      ? (Math.floor(Math.random() * 5) + 2)  // Single-Stage: +2 bis +6 KP
+      : (Math.floor(Math.random() * 5) + 1); // Normal: +1 bis +5 KP
     pokemon.maxHp += hpGain;
     pokemon.hp = pokemon.maxHp;
 
@@ -4721,7 +4728,7 @@ function rollEvolution() {
 
 function addTrainerExp(amount) {
   currentSaveData.exp += amount;
-  if (currentSaveData.exp >= currentSaveData.maxExp) {
+  while (currentSaveData.exp >= currentSaveData.maxExp) {
     currentSaveData.level++;
     currentSaveData.exp -= currentSaveData.maxExp;
     currentSaveData.maxExp = Math.round(currentSaveData.maxExp * 1.5);
